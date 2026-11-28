@@ -26,6 +26,13 @@ class Video:
     original_file: str = ""         # set when `file` is a vertical copy made from this one
     reel_mode: str = ""             # blur | crop | smart | fit (how the vertical copy was made)
     reel_position: float = 0.5      # crop position used, 0 = left, 1 = right
+    pre_edit_file: str = ""         # set when `file` is an auto-edited copy made from this one
+    edit_summary: str = ""          # what the auto edit did
+    edit_skip: bool = False         # never auto-edit this video
+    edit_stale: bool = False        # subtitles/hook changed since the edit was rendered
+    words: list[dict] = field(default_factory=list)  # [{"w", "s", "e"}] spoken words with timings
+    cues: list[dict] = field(default_factory=list)   # subtitle groups built from `words` (editable)
+    hook: str = ""                  # on-screen hook text (blank = use the title if enabled)
     transcript: str = ""
     title: str = ""
     caption: str = ""
@@ -126,7 +133,8 @@ class Project:
 
     def scan(self) -> list[Video]:
         """Register videos that were dropped into the folder by hand."""
-        known = {v.file for v in self.videos} | {v.original_file for v in self.videos if v.original_file}
+        known = {v.file for v in self.videos}
+        known |= {name for v in self.videos for name in (v.original_file, v.pre_edit_file) if name}
         added = []
         for path in sorted(self.folder.iterdir()):
             if path.suffix.lower() in VIDEO_EXTS and path.name not in known:
@@ -152,7 +160,7 @@ class Project:
         v = self.get(ref)
         self.videos.remove(v)
         if delete_files:
-            for name in (v.file, v.thumbnail, v.original_file):
+            for name in (v.file, v.thumbnail, v.original_file, v.pre_edit_file):
                 if name and (self.folder / name).exists():
                     (self.folder / name).unlink()
         return v

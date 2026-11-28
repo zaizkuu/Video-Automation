@@ -112,3 +112,34 @@ def test_reel_job_preview_and_undo(app, clips):
     v = call(base, "/api/state")[1]["videos"][0]
     assert v["file"] == "wide.mp4" and v["original_file"] == ""
     assert call(base, "/api/settings", {"reels": {"mode": "spin"}})[0] == 400
+
+
+def test_edit_job_preview_subtitles_and_assets(app, tmp_path):
+    from tests.test_editor import WORDS, talk_clip
+    from autopost.project import Project
+
+    base, a = app
+    a.cfg.update({"edit": {"preset": "ultrafast"}})
+    clip = talk_clip(tmp_path / "talk.mp4")
+    call(base, "/api/upload?name=talk.mp4", raw=clip.read_bytes())
+    p = Project(a.cfg.queue_dir)
+    p.videos[0].words = list(WORDS)
+    p.save()
+    v = call(base, "/api/state")[1]["videos"][0]
+    assert len(v["subtitle_lines"]) == 5 and "words" not in v
+    assert call(base, "/api/video", {"id": "v001", "subtitles": "too few"})[0] == 400
+    lines = v["subtitle_lines"]
+    lines[0] = "Hi there"
+    assert call(base, "/api/video", {"id": "v001", "subtitles": "\n".join(lines), "hook": "Watch this"})[0] == 200
+    status, r = call(base, "/api/video/edit-preview", {"id": "v001"})
+    assert status == 200 and r["url"].endswith(".edit-preview.jpg")
+    status, r = call(base, "/api/asset-upload?kind=logo&name=logo.png",
+                     raw=b"\x89PNG fake")
+    assert status == 200 and a.cfg.edit["watermark_file"].endswith("logo.png")
+    call(base, "/api/settings", {"edit": {"watermark_file": ""}})  # fake image: don't render with it
+    assert call(base, "/api/job", {"step": "edit", "id": "v001"})[0] == 200
+    v = wait_job(base)["videos"][0]
+    assert v["pre_edit_file"] == "talk.mp4" and v["subtitle_lines"][0] == "Hi there"
+    assert call(base, "/api/video/unedit", {"id": "v001"})[0] == 200
+    assert call(base, "/api/state")[1]["videos"][0]["file"] == "talk.mp4"
+    assert call(base, "/api/settings", {"edit": {"text_color": "white"}})[0] == 400

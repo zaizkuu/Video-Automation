@@ -59,14 +59,22 @@ class GroqClient:
         raise GroqError("Groq API kept failing; try again later.")
 
     def transcribe(self, audio: Path, model: str, language: str | None = None) -> str:
+        return self.transcribe_detailed(audio, model, language, words=False)["text"]
+
+    def transcribe_detailed(self, audio: Path, model: str, language: str | None = None,
+                            words: bool = True) -> dict:
+        """Returns {"text", "words": [{word,start,end}], "segments": [...]} (timings in seconds)."""
         if audio.stat().st_size > MAX_AUDIO_BYTES:
             raise GroqError(f"Audio for {audio.name} is over 25 MB")
-        data = {"model": model, "response_format": "json", "temperature": "0"}
+        data: dict = {"model": model, "response_format": "verbose_json" if words else "json", "temperature": "0"}
+        if words:
+            data["timestamp_granularities[]"] = ["word", "segment"]
         if language:
             data["language"] = language
         with open(audio, "rb") as fh:
             result = self._post("/audio/transcriptions", data=data, files={"file": (audio.name, fh, "audio/mpeg")})
-        return (result.get("text") or "").strip()
+        return {"text": (result.get("text") or "").strip(), "words": result.get("words") or [],
+                "segments": result.get("segments") or []}
 
     def chat(self, messages: list[dict], model: str, temperature: float = 0.7, json_mode: bool = False) -> str:
         body: dict = {"model": model, "messages": messages, "temperature": temperature}

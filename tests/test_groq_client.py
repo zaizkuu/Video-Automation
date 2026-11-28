@@ -51,3 +51,13 @@ def test_chat_json_mode_and_errors(monkeypatch):
     c = client_with([Resp(401, {"error": {"message": "Invalid API Key"}})], monkeypatch)
     with pytest.raises(GroqError, match="Invalid API Key"):
         c.chat([], "m")
+
+
+def test_transcribe_detailed_asks_for_word_timings(tmp_path, monkeypatch):
+    audio = tmp_path / "a.mp3"
+    audio.write_bytes(b"AUDIO")
+    c = client_with([Resp(200, {"text": "hi", "words": [{"word": "hi", "start": 0, "end": 0.3}]})], monkeypatch)
+    r = c.transcribe_detailed(audio, "whisper-large-v3-turbo")
+    sent = c.session.calls[0][1]
+    assert sent["response_format"] == "verbose_json" and sent["timestamp_granularities[]"] == ["word", "segment"]
+    assert r["words"][0]["word"] == "hi"

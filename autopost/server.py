@@ -14,7 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import checker, pipeline, reels, scheduler
+from . import checker, editor, pipeline, reels, scheduler
+from .config import app_dir
 from .config import PLATFORMS, Config
 from .project import VIDEO_EXTS, Project, safe_name
 from .style import StyleStore
@@ -22,6 +23,8 @@ from .style import StyleStore
 WEB_DIR = Path(__file__).parent / "web"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 STYLE_EXTS = {".txt", ".md", ".docx", ".pdf"}
+MUSIC_EXTS = {".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac"}
+LOGO_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
 class ApiError(Exception):
@@ -60,6 +63,9 @@ class App:
         videos = []
         for i, v in enumerate(project.videos, 1):
             d = asdict(v)
+            d.pop("words", None)  # big; the UI only needs the subtitle lines
+            d.pop("cues", None)
+            d["subtitle_lines"] = [editor.cue_text(c) for c in pipeline.subtitle_cues(self.cfg, v)]
             when = v.when.astimezone(tz) if v.when else None
             d["index"] = i
             d["local_time"] = when.strftime("%Y-%m-%dT%H:%M") if when else ""
@@ -97,6 +103,11 @@ class App:
                     pipeline.run_reels(project, self.cfg, self.log, force=force or step == "reel", only=only,
                                        **overrides)
                     pipeline.run_thumbnails(project, self.log)  # new covers for the new shape
+                    issues = None
+                elif step in ("edits", "edit"):
+                    only = [project.get(opts["id"])] if step == "edit" else None
+                    pipeline.run_edits(project, self.cfg, self.log, force=force, only=only)
+                    pipeline.run_thumbnails(project, self.log)
                     issues = None
                 elif step == "captions":
                     pipeline.run_captions(project, self.cfg, self.log, force=force)
@@ -143,6 +154,18 @@ class App:
                     v.scheduled_at, v.manual_time = dt.isoformat(timespec="minutes"), True
                 else:
                     v.scheduled_at, v.manual_time = "", False
+            if "hook" in body and str(body["hook"]) != v.hook:
+                v.hook, v.edit_stale = str(body["hook"])[:150], bool(v.pre_edit_file)
+            if "subtitles" in body:
+                cues = pipeline.subtitle_cues(self.cfg, v)
+                lines = [ln.strip() for ln in str(body["subtitles"]).rstrip("\n").split("\n")]
+                if len(lines) != len(cues):
+                    raise ApiError(400, f"Keep one line per subtitle: expected {len(cues)} lines, got {len(lines)}")
+                if lines != [editor.cue_text(c) for c in cues]:
+                    v.cues = [editor.set_cue_text(c, ln) for c, ln in zip(cues, lines)]
+                    v.edit_stale = bool(v.pre_edit_file)
+            if "edit_skip" in body:
+                v.edit_skip = bool(body["edit_skip"])
             if "manual_time" in body and not body["manual_time"]:
                 v.manual_time = False
             for key in ("tiktok_shop_url", "shopee_url"):
@@ -159,7 +182,7 @@ class App:
             key = str(body.pop("groq_api_key", "") or "").strip()
             for k in ("groq_api_key_set", "groq_api_key_hint"):
                 body.pop(k, None)
-            allowed = {"rules", "schedule", "reels", "platforms", "queue_dir", "caption_model", "transcribe_model"}
+            allowed = {"rules", "schedule", "reels", "edit", "platforms", "queue_dir", "caption_model", "transcribe_model"}
             changes = {k: v for k, v in body.items() if k in allowed}
             if key:
                 changes["groq_api_key"] = key
@@ -175,6 +198,11 @@ class App:
                 if r.get("mode") not in reels.MODES:
                     raise ValueError(f"Unknown reel mode {r.get('mode')}")
                 reels.parse_size(r.get("size", "1080x1920")), reels.parse_position(r.get("position"))
+                e = self.cfg.edit
+                for key in ("text_color", "highlight_color", "outline_color", "hook_text_color", "hook_box_color"):
+                    editor.ass_color(e.get(key, "#FFFFFF"))
+                if e.get("position") not in ("lower", "middle", "top"):
+                    raise ValueError("Subtitle position must be lower, middle or top")
             except (ValueError, TypeError) as exc:
                 self.cfg.data = old
                 raise ApiError(400, str(exc)) from exc
@@ -317,6 +345,21 @@ class Handler(BaseHTTPRequestHandler):
                     tmp.unlink(missing_ok=True)
                 project.save()
             return self._json({"ok": True})
+        if path == "/api/asset-upload":
+            kind = qs.get("kind")
+            if kind not in ("music", "logo"):
+                raise ApiError(400, "kind must be music or logo")
+            with app.lock:
+                app.ensure_idle()
+                saved = app.save_upload(self, app_dir() / "assets", qs.get("name", kind),
+                                        MUSIC_EXTS if kind == "music" else LOGO_EXTS)
+                key = "music_file" if kind == "music" else "watermark_file"
+                old = app.cfg.edit.get(key)
+                app.cfg.update({"edit": {key: str(saved)}})
+                app.cfg.save()
+                if old and Path(old).parent == saved.parent and Path(old) != saved:
+                    Path(old).unlink(missing_ok=True)
+            return self._json({"ok": True, "file": saved.name})
         if path == "/api/style-upload":
             from .style import read_document
 
@@ -354,6 +397,22 @@ class Handler(BaseHTTPRequestHandler):
                 pipeline.undo_reel(project, v)
                 pipeline.set_thumbnail(project, v)
                 project.save()
+        elif path == "/api/video/unedit":
+            with app.lock:
+                app.ensure_idle()
+                project = app.project()
+                pipeline.undo_edit(project, project.get(body["id"]))
+                project.save()
+        elif path == "/api/video/edit-preview":
+            with app.lock:
+                app.ensure_idle()
+                project = app.project()
+                v = project.get(body["id"])
+                src = project.file_path(v.pre_edit_file or v.file)
+                out = project.folder / f"{src.stem}.edit-preview.jpg"
+                editor.preview_still(src, out, pipeline.subtitle_cues(app.cfg, v), pipeline.hook_text(app.cfg, v),
+                                     pipeline.edit_options(app.cfg))
+            return self._json({"ok": True, "url": f"/media/{quote(out.name)}"})
         elif path == "/api/video/reel-preview":
             with app.lock:
                 app.ensure_idle()

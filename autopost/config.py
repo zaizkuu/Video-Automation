@@ -47,6 +47,40 @@ DEFAULTS: dict[str, Any] = {
         "preset": "fast",        # x264 speed: ultrafast ... slow
         "bar_color": "black",    # fit mode
     },
+    "edit": {
+        "auto": True,             # auto-edit during 'run'
+        "subtitles": True,        # burn in word-timed subtitles (needs a Groq key)
+        "words_per_caption": 3,
+        "max_chars": 18,
+        "uppercase": True,
+        "font": "Arial",
+        "font_size": 0.045,       # fraction of the video height
+        "text_color": "#FFFFFF",
+        "highlight": True,        # colour the word being spoken
+        "highlight_color": "#FFE135",
+        "outline_color": "#000000",
+        "position": "lower",      # lower | middle | top
+        "cut_silences": True,
+        "silence_db": -35,        # quieter than this counts as silence
+        "min_silence": 0.6,       # only cut pauses at least this long (seconds)
+        "silence_padding": 0.15,  # keep this much of each pause so speech isn't clipped
+        "hook": False,            # big title at the start
+        "hook_from_title": True,  # use the AI title when a video has no hook text
+        "hook_seconds": 3.0,
+        "hook_text_color": "#000000",
+        "hook_box_color": "#FFFFFF",
+        "normalize_audio": True,
+        "loudness": -14.0,        # LUFS target used by TikTok/Reels/Shorts
+        "music_file": "",         # your own background track
+        "music_volume": 0.15,
+        "duck_music": True,       # music gets quieter while someone talks
+        "watermark_file": "",     # PNG logo (transparent background works best)
+        "watermark_position": "top-right",
+        "watermark_size": 0.16,
+        "watermark_opacity": 0.85,
+        "crf": 20,
+        "preset": "fast",
+    },
     "schedule": {
         "days": "everyday",      # everyday | weekdays | mwf | weekends | custom
         "custom_days": [],       # 0=Mon ... 6=Sun, used when days == custom
@@ -93,6 +127,10 @@ class Config:
     @property
     def rules(self) -> dict:
         return self.data["rules"]
+
+    @property
+    def edit(self) -> dict:
+        return self.data["edit"]
 
     @property
     def reels(self) -> dict:

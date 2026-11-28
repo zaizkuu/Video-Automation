@@ -20,8 +20,8 @@ def _tool(name: str) -> str:
     return path
 
 
-def _run(args: list[str]) -> subprocess.CompletedProcess:
-    proc = subprocess.run(args, capture_output=True, text=True)
+def _run(args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
+    proc = subprocess.run(args, capture_output=True, text=True, cwd=cwd)
     if proc.returncode != 0:
         tail = (proc.stderr or "").strip().splitlines()[-3:]
         raise MediaError(f"{Path(args[0]).name} failed: {' '.join(tail)}")

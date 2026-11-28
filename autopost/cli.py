@@ -8,7 +8,7 @@ import sys
 import textwrap
 from pathlib import Path
 
-from . import __version__, pipeline, reels, scheduler
+from . import __version__, editor, pipeline, reels, scheduler
 from .config import PLATFORMS, Config
 from .project import VIDEO_EXTS
 from .style import StyleStore
@@ -133,6 +133,80 @@ def cmd_reel(args, cfg: Config) -> int:
         cfg.update({"reels": overrides})
         cfg.save()
     pipeline.run_reels(project, cfg, force=args.force or bool(only) or bool(overrides), only=only, **overrides)
+    project.save()
+    return 0
+
+
+def _edit_overrides(args) -> dict:
+    flags = {"subtitles": args.subtitles, "cut_silences": args.cut, "hook": args.hook_on,
+             "normalize_audio": args.normalize, "position": args.position}
+    out = {k: v for k, v in flags.items() if v is not None}
+    if args.music is not None:
+        out["music_file"] = str(Path(args.music).expanduser().resolve()) if args.music else ""
+    if args.logo is not None:
+        out["watermark_file"] = str(Path(args.logo).expanduser().resolve()) if args.logo else ""
+    return out
+
+
+def cmd_autoedit(args, cfg: Config) -> int:
+    project = pipeline.open_project(cfg)
+    only = [project.get(r) for r in args.videos] if args.videos else None
+    if args.hook is not None:
+        for v in only or project.videos:
+            v.hook, v.edit_stale = args.hook, bool(v.pre_edit_file)
+    if args.undo:
+        for v in only or [v for v in project.videos if v.pre_edit_file]:
+            pipeline.undo_edit(project, v)
+            print(f"{v.id}: back to the unedited {v.file}")
+        project.save()
+        return 0
+    overrides = _edit_overrides(args)
+    if args.save:
+        cfg.update({"edit": overrides})
+        cfg.save()
+        overrides = {}
+    if args.preview:
+        o = pipeline.edit_options(cfg, **overrides)
+        for v in only or project.videos:
+            src = project.file_path(v.pre_edit_file or v.file)
+            out = project.folder / f"{src.stem}.edit-preview.jpg"
+            editor.preview_still(src, out, pipeline.subtitle_cues(cfg, v), pipeline.hook_text(cfg, v), o)
+            print(f"{v.id}: preview saved to {out}")
+        project.save()
+        return 0
+    pipeline.run_edits(project, cfg, force=args.force or bool(overrides), only=only, **overrides)
+    pipeline.run_thumbnails(project)
+    project.save()
+    return 0
+
+
+def cmd_subtitles(args, cfg: Config) -> int:
+    project = pipeline.open_project(cfg)
+    v = project.get(args.video)
+    cues = pipeline.subtitle_cues(cfg, v)
+    if args.set is not None:
+        text = sys.stdin.read() if args.set == "-" else Path(args.set).read_text(encoding="utf-8")
+        lines = [ln.rstrip() for ln in text.rstrip("\n").split("\n")]
+        if len(lines) != len(cues):
+            print(f"Expected {len(cues)} lines (one per subtitle), got {len(lines)}.", file=sys.stderr)
+            return 1
+        v.cues = [editor.set_cue_text(c, ln) for c, ln in zip(cues, lines)]
+        v.edit_stale = bool(v.pre_edit_file)
+        project.save()
+        print(f"{v.id}: subtitles updated. Run `autopost autoedit {v.id}` to burn them in.")
+        return 0
+    if args.reset:
+        v.cues = []
+        pipeline.subtitle_cues(cfg, v)
+        v.edit_stale = bool(v.pre_edit_file)
+        project.save()
+        print(f"{v.id}: subtitles rebuilt from the transcript")
+        return 0
+    if not cues:
+        print("No subtitles yet (needs a Groq key and speech in the video; run `autopost captions`).")
+        return 0
+    for c in cues:
+        print(editor.cue_text(c))
     project.save()
     return 0
 
@@ -306,6 +380,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--save", action="store_true", help="make these options the default")
     p.set_defaults(func=cmd_reel)
 
+    p = sub.add_parser("autoedit", help="subtitles, silence cuts, hook, logo, music and sound levelling")
+    p.add_argument("videos", nargs="*", help="only these (default: every video not edited yet)")
+    p.add_argument("--subtitles", action=argparse.BooleanOptionalAction, default=None, help="burn in subtitles")
+    p.add_argument("--cut", action=argparse.BooleanOptionalAction, default=None, help="cut out silences")
+    p.add_argument("--hook-on", action=argparse.BooleanOptionalAction, default=None, help="show hook text at the start")
+    p.add_argument("--hook", help="hook text for these videos (blank = use the title)")
+    p.add_argument("--normalize", action=argparse.BooleanOptionalAction, default=None, help="level the sound to -14 LUFS")
+    p.add_argument("--music", help="background music file ('' for none)")
+    p.add_argument("--logo", help="logo/watermark image ('' for none)")
+    p.add_argument("--position", choices=["lower", "middle", "top"], help="where subtitles go")
+    p.add_argument("--preview", action="store_true", help="save one still per video instead of rendering")
+    p.add_argument("--undo", action="store_true", help="go back to the unedited video")
+    p.add_argument("--force", action="store_true", help="redo videos that were already edited")
+    p.add_argument("--save", action="store_true", help="make these options the default")
+    p.set_defaults(func=cmd_autoedit)
+
+    p = sub.add_parser("subtitles", help="show or fix one video's subtitle words")
+    p.add_argument("video")
+    p.add_argument("--set", metavar="FILE", help="file with one line per subtitle ('-' = stdin)")
+    p.add_argument("--reset", action="store_true", help="rebuild from the transcript")
+    p.set_defaults(func=cmd_subtitles)
+
     p = sub.add_parser("captions", help="transcribe videos and write SEO captions")
     p.add_argument("videos", nargs="*", help="only these (ids, numbers or file names); rewrites them")
     p.add_argument("--force", action="store_true", help="rewrite existing captions")
@@ -372,7 +468,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("check", help="find problems before handing off")
     p.set_defaults(func=cmd_check)
 
-    p = sub.add_parser("run", help="run everything: reels, captions, covers, schedule, check")
+    p = sub.add_parser("run", help="run everything: reels, captions, auto edit, covers, schedule, check")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("handoff", help="write the posting plan + prompt for your browser agent")

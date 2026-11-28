@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import captions, checker, handoff, media, reels, scheduler
+from . import captions, checker, editor, handoff, media, reels, scheduler
 from .config import Config
 from .groq_client import GroqClient, GroqError
 from .project import Project, Video
@@ -48,6 +48,7 @@ def make_reel(project: Project, cfg: Config, v: Video, mode: str | None = None, 
     mode = mode or opts.get("mode", "blur")
     position = opts.get("position", "center") if position in (None, "") else position
     zoom = float(opts.get("zoom", 1.0) if zoom in (None, "") else zoom)
+    undo_edit(project, v)  # an edit made from the old shape is out of date
     source_name = v.original_file or v.file
     source = project.file_path(source_name)
     if not source.exists():
@@ -66,6 +67,7 @@ def make_reel(project: Project, cfg: Config, v: Video, mode: str | None = None, 
 def undo_reel(project: Project, v: Video, delete: bool = True) -> None:
     if not v.original_file:
         return
+    undo_edit(project, v)
     reel_file = v.file
     v.file, v.original_file, v.reel_mode, v.reel_position = v.original_file, "", "", 0.5
     if delete:
@@ -104,17 +106,14 @@ def run_captions(project: Project, cfg: Config, log: Log = _print, force: bool =
         client = GroqClient(cfg.groq_api_key)
     else:
         log("No Groq API key set: writing offline placeholder captions. Add a key for real SEO captions.")
-    lang = captions.LANG_CODES.get(str(rules.get("language", "")).lower())
     done = 0
     for v in only or project.videos:
         if v.caption and not force:
             continue
-        path = project.file_path(v.file)
         name = v.original_file or v.file  # the user's own file name is the better hint
         try:
-            if client and (force or not v.transcript):
-                log(f"[{v.id}] listening to {v.file} …")
-                v.transcript = captions.transcribe_video(client, path, cfg.data["transcribe_model"], lang)
+            if client and (force or not v.transcript or not v.words):
+                transcribe(project, cfg, v, client, log)
             if client:
                 log(f"[{v.id}] writing caption …")
                 result = captions.write_caption(client, cfg.data["caption_model"], v.transcript, name, rules, style)
@@ -131,13 +130,97 @@ def run_captions(project: Project, cfg: Config, log: Log = _print, force: bool =
     return done
 
 
+def transcribe(project: Project, cfg: Config, v: Video, client: GroqClient, log: Log = _print) -> None:
+    """Speech to text with word timings, always from the unedited video (timings match it)."""
+    lang = captions.LANG_CODES.get(str(cfg.rules.get("language", "")).lower())
+    source = v.pre_edit_file or v.file
+    log(f"[{v.id}] listening to {source} …")
+    v.transcript, v.words = captions.transcribe_video(client, project.file_path(source),
+                                                      cfg.data["transcribe_model"], lang)
+    v.cues = []  # rebuilt from the new words
+
+
+def subtitle_cues(cfg: Config, v: Video) -> list[dict]:
+    if not v.cues and v.words:
+        e = cfg.edit
+        v.cues = editor.build_cues(v.words, int(e.get("words_per_caption", 3)), int(e.get("max_chars", 18)))
+    return v.cues
+
+
+def hook_text(cfg: Config, v: Video) -> str:
+    if v.hook.strip():
+        return v.hook.strip()
+    return v.title.strip() if cfg.edit.get("hook_from_title", True) else ""
+
+
+def edit_options(cfg: Config, **overrides) -> editor.EditOptions:
+    return editor.EditOptions.from_config({**cfg.edit, **overrides})
+
+
+def auto_edit(project: Project, cfg: Config, v: Video, log: Log = _print, **overrides) -> bool:
+    """Render the auto-edited copy of one video. Returns False when there was nothing to do."""
+    o = edit_options(cfg, **overrides)
+    if o.subtitles and not v.words and cfg.groq_api_key:
+        transcribe(project, cfg, v, GroqClient(cfg.groq_api_key), log)
+    if o.subtitles and not v.words:
+        log(f"[{v.id}] no subtitles: {'no speech found' if cfg.groq_api_key else 'add a Groq key to get them'}")
+    source_name = v.pre_edit_file or v.file
+    source = project.file_path(source_name)
+    out = source.with_name(f"{source.stem}.edit.mp4")
+    log(f"[{v.id}] editing {source_name} …")
+    plan = editor.render(source, out, subtitle_cues(cfg, v), hook_text(cfg, v), o,
+                         srt_out=source.with_name(f"{source.stem}.edit.srt"))
+    if plan is None:
+        log(f"[{v.id}] nothing to edit (all edit options are off)")
+        return False
+    v.pre_edit_file, v.file = source_name, out.name
+    v.edit_summary, v.edit_stale = plan.summary(media.probe(source).duration), False
+    _refresh_media(project, v)
+    log(f"[{v.id}] edited: {v.edit_summary}")
+    return True
+
+
+def undo_edit(project: Project, v: Video, delete: bool = True) -> None:
+    if not v.pre_edit_file:
+        return
+    edited = v.file
+    v.file, v.pre_edit_file, v.edit_summary, v.edit_stale = v.pre_edit_file, "", "", False
+    if delete:
+        project.file_path(edited).unlink(missing_ok=True)
+        project.file_path(edited).with_suffix(".srt").unlink(missing_ok=True)
+    _refresh_media(project, v)
+
+
+def run_edits(project: Project, cfg: Config, log: Log = _print, force: bool = False,
+              only: list[Video] | None = None, **overrides) -> int:
+    """Auto-edit every video that is not edited yet (or out of date, or all with force)."""
+    done = 0
+    for v in only or project.videos:
+        if only is None and (v.edit_skip or (v.pre_edit_file and not v.edit_stale and not force)):
+            continue
+        try:
+            if auto_edit(project, cfg, v, log, **overrides):
+                done += 1
+        except (media.MediaError, GroqError, ValueError) as exc:
+            log(f"[{v.id}] edit failed: {exc}")
+            continue
+        project.save()
+    log(f"Edited {done} video(s).")
+    return done
+
+
+def _cover_source(project: Project, v: Video) -> Path:
+    """Covers come from the unedited video so they don't show half a subtitle."""
+    return project.file_path(v.pre_edit_file or v.file)
+
+
 def run_thumbnails(project: Project, log: Log = _print, force: bool = False) -> int:
     done = 0
     for v in project.videos:
         if v.thumbnail and project.file_path(v.thumbnail).exists() and not force:
             continue
         try:
-            out = media.auto_cover(project.file_path(v.file), duration=v.duration or None)
+            out = media.auto_cover(_cover_source(project, v))
         except media.MediaError as exc:
             log(f"[{v.id}] thumbnail failed: {exc}")
             continue
@@ -149,7 +232,7 @@ def run_thumbnails(project: Project, log: Log = _print, force: bool = False) -> 
 
 
 def set_thumbnail(project: Project, v: Video, at: float | None = None, image: Path | None = None) -> None:
-    video_path = project.file_path(v.file)
+    video_path = _cover_source(project, v)
     if image:
         out = media.custom_cover(video_path, Path(image))
         v.thumbnail_source = "custom"
@@ -157,7 +240,7 @@ def set_thumbnail(project: Project, v: Video, at: float | None = None, image: Pa
         out = media.frame_cover(video_path, at)
         v.thumbnail_source = f"frame@{at:g}"
     else:
-        out = media.auto_cover(video_path, duration=v.duration or None)
+        out = media.auto_cover(video_path)
         v.thumbnail_source = "auto"
     v.thumbnail = out.name
 
@@ -193,6 +276,8 @@ def run_all(project: Project, cfg: Config, log: Log = _print) -> list[checker.Is
     if cfg.reels.get("auto", True):
         run_reels(project, cfg, log)
     run_captions(project, cfg, log)
+    if cfg.edit.get("auto", True):
+        run_edits(project, cfg, log)
     run_thumbnails(project, log)
     run_schedule(project, cfg, log)
     return run_check(project, cfg, log)

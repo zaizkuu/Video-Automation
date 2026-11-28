@@ -51,6 +51,9 @@ label.inline input { width: auto; }
 .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .pill.ready { color: var(--ok); border-color: var(--ok); } .pill.handed_off { color: var(--accent); border-color: var(--accent); }
 .pill.manual, .pill.landscape { color: var(--warn); border-color: var(--warn); }
+.editbox textarea { font-size: 13px; min-height: 90px; }
+.filepick { display: flex; gap: 6px; align-items: center; }
+.filepick input { flex: 1; min-width: 0; }
 .reelbox { margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; }
 .reelbox select, .reelbox input { width: auto; }
 .reelbox .preview { margin-top: 8px; max-height: 260px; border-radius: 6px; display: block; }
@@ -93,6 +96,7 @@ label.inline input { width: auto; }
         <button class="btn primary" data-job="run">Run everything</button>
         <button class="btn" data-job="captions">Write captions</button>
         <button class="btn" data-job="reels">Make vertical</button>
+        <button class="btn" data-job="edits">Auto edit</button>
         <button class="btn" data-job="thumbs">Pick covers</button>
         <button class="btn" data-job="schedule">Plan times</button>
         <button class="btn" data-job="check">Check</button>
@@ -151,6 +155,62 @@ label.inline input { width: auto; }
         </div>
         <label class="inline"><input type="checkbox" name="reels.include_square"> Also convert square videos</label>
         <p class="small muted">The original stays in the to-post folder, so you can switch back at any time.</p>
+      </div>
+      <div class="panel">
+        <h2>Auto edit</h2>
+        <label class="inline"><input type="checkbox" name="edit.auto"> Edit videos automatically when I press Run everything</label>
+        <h2 style="margin-top:12px">Subtitles</h2>
+        <label class="inline"><input type="checkbox" name="edit.subtitles"> Burn in subtitles (needs a Groq key)</label>
+        <label class="inline"><input type="checkbox" name="edit.highlight"> Highlight the word being spoken</label>
+        <label class="inline"><input type="checkbox" name="edit.uppercase"> ALL CAPS</label>
+        <div class="grid">
+          <div><label>Words per subtitle</label><input type="number" min="1" max="8" name="edit.words_per_caption"></div>
+          <div><label>Text size</label><select name="edit.font_size" data-num>
+            <option value="0.035">Small</option><option value="0.045">Medium</option><option value="0.055">Large</option><option value="0.07">Huge</option></select></div>
+          <div><label>Position</label><select name="edit.position">
+            <option value="lower">Lower third</option><option value="middle">Middle</option><option value="top">Top</option></select></div>
+          <div><label>Font (installed on this computer)</label><input name="edit.font"></div>
+          <div><label>Text colour</label><input type="color" name="edit.text_color"></div>
+          <div><label>Highlight colour</label><input type="color" name="edit.highlight_color"></div>
+        </div>
+        <h2 style="margin-top:12px">Cut silences</h2>
+        <label class="inline"><input type="checkbox" name="edit.cut_silences"> Remove pauses and dead air</label>
+        <div class="grid">
+          <div><label>Cut pauses longer than (seconds)</label><input type="number" min="0.2" max="5" step="0.1" name="edit.min_silence"></div>
+          <div><label>Silence is quieter than (dB)</label><input type="number" min="-70" max="-10" step="1" name="edit.silence_db"></div>
+        </div>
+        <h2 style="margin-top:12px">Hook text</h2>
+        <label class="inline"><input type="checkbox" name="edit.hook"> Show a hook title at the start</label>
+        <label class="inline"><input type="checkbox" name="edit.hook_from_title"> Use the AI title when a video has no hook</label>
+        <div class="grid">
+          <div><label>Show it for (seconds)</label><input type="number" min="1" max="10" step="0.5" name="edit.hook_seconds"></div>
+          <div><label>Hook text colour</label><input type="color" name="edit.hook_text_color"></div>
+          <div><label>Hook box colour</label><input type="color" name="edit.hook_box_color"></div>
+        </div>
+        <h2 style="margin-top:12px">Sound</h2>
+        <label class="inline"><input type="checkbox" name="edit.normalize_audio"> Level the volume for TikTok / Reels / Shorts (−14 LUFS)</label>
+        <label class="inline"><input type="checkbox" name="edit.duck_music"> Lower the music while someone talks</label>
+        <div class="grid">
+          <div><label>Background music (your own file)</label>
+            <div class="filepick"><input name="edit.music_file" readonly placeholder="none">
+              <button type="button" class="btn small" data-asset="music">Upload</button>
+              <button type="button" class="btn small" data-clear="edit.music_file">✕</button></div></div>
+          <div><label>Music volume (0–1)</label><input type="number" min="0" max="1" step="0.05" name="edit.music_volume"></div>
+        </div>
+        <h2 style="margin-top:12px">Logo</h2>
+        <div class="grid">
+          <div><label>Logo image (PNG)</label>
+            <div class="filepick"><input name="edit.watermark_file" readonly placeholder="none">
+              <button type="button" class="btn small" data-asset="logo">Upload</button>
+              <button type="button" class="btn small" data-clear="edit.watermark_file">✕</button></div></div>
+          <div><label>Corner</label><select name="edit.watermark_position">
+            <option value="top-right">Top right</option><option value="top-left">Top left</option>
+            <option value="bottom-right">Bottom right</option><option value="bottom-left">Bottom left</option></select></div>
+          <div><label>Size (share of width)</label><input type="number" min="0.05" max="0.5" step="0.01" name="edit.watermark_size"></div>
+          <div><label>Opacity (0–1)</label><input type="number" min="0.1" max="1" step="0.05" name="edit.watermark_opacity"></div>
+        </div>
+        <input type="file" id="assetfile" hidden>
+        <p class="small muted">The unedited video is kept, so you can switch back. Press Save settings, then Auto edit (with "redo existing" ticked) to apply new settings to videos already edited.</p>
       </div>
       <div class="panel">
         <h2>Caption rules</h2>
@@ -222,7 +282,7 @@ const TOKEN = "__TOKEN__";
 const NAMES = {tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram", youtube: "YouTube"};
 const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 let S = null, pollTimer = null;
-const previews = {}, reelChoice = {};  // per-video preview image and unsaved reel options
+const previews = {}, reelChoice = {}, editPreviews = {};  // per-video preview image and unsaved reel options
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -270,6 +330,26 @@ function platformBoxes(name, selected) {
   return S.platforms_all.map(p => `<label class="inline"><input type="checkbox" data-plat="${p}" name="${name}" ${selected.includes(p) ? "checked" : ""}> ${NAMES[p]}</label>`).join("");
 }
 
+function editBox(v) {
+  const lines = v.subtitle_lines || [];
+  return `<div class="reelbox editbox small">
+    <b>Auto edit</b> <span class="muted">${v.pre_edit_file ? esc(v.edit_summary) : "not edited yet"}</span>
+    <div class="two">
+      <div><label>Hook text (blank = title)</label><input data-f="hook" value="${esc(v.hook)}" maxlength="150" placeholder="${esc(v.title)}"></div>
+      <div><label>&nbsp;</label><label class="inline"><input type="checkbox" data-f="edit_skip" ${v.edit_skip ? "checked" : ""}> Don't auto-edit this video</label></div>
+    </div>
+    <label>Subtitles: fix any wrong words, one line per subtitle (${lines.length})</label>
+    ${lines.length ? `<textarea data-f="subtitles" rows="${Math.min(8, lines.length + 1)}">${esc(lines.join("\n"))}</textarea>`
+                   : `<div class="muted">No subtitles yet. They appear after captions are written with a Groq key.</div>`}
+    <div class="bar" style="margin-top:6px">
+      <button class="btn small" data-a="epreview">Preview</button>
+      <button class="btn small primary" data-a="emake">${v.pre_edit_file ? "Redo edit" : "Edit video"}</button>
+      ${v.pre_edit_file ? '<button class="btn small" data-a="eundo">Use unedited</button>' : ""}
+    </div>
+    <img class="preview epreview-img" hidden alt="Preview of the edited look">
+  </div>`;
+}
+
 function seenKey(id) { const v = S.videos.find(x => x.id === id); return v ? v.file + "|" + v.reel_mode : ""; }
 
 function reelBox(v) {
@@ -287,7 +367,7 @@ function reelBox(v) {
       <button class="btn small primary" data-a="rmake">${v.original_file ? "Redo" : "Make vertical"}</button>
       ${v.original_file ? '<button class="btn small" data-a="runreel">Use original</button>' : ""}
     </div>
-    <img class="preview" hidden alt="Preview of the vertical version">
+    <img class="preview rpreview-img" hidden alt="Preview of the vertical version">
   </div>`;
 }
 
@@ -324,6 +404,8 @@ function renderVideos() {
             <span class="pill ${esc(v.status)}">${esc(v.status.replace("_", " "))}</span>
             ${v.caption_source ? `<span class="pill">caption: ${esc(v.caption_source)}</span>` : ""}
             ${v.original_file ? `<span class="pill ready">vertical: ${esc(v.reel_mode)}</span>` : ""}
+            ${v.pre_edit_file ? `<span class="pill ready" title="${esc(v.edit_summary)}">edited</span>` : ""}
+            ${v.edit_stale ? '<span class="pill manual">edit out of date</span>' : ""}
           </div>
           <label>Title (YouTube)</label><input data-f="title" value="${esc(v.title)}" maxlength="100">
           <label>Caption</label><textarea data-f="caption" rows="4">${esc(v.caption)}</textarea>
@@ -337,6 +419,7 @@ function renderVideos() {
             <div><label>Shopee affiliate link (Facebook)</label><input data-f="shopee_url" value="${esc(v.shopee_url)}" placeholder="https://…"></div>
           </div>
           ${reelBox(v)}
+          ${editBox(v)}
           <div style="margin-top:6px">${platformBoxes("vp-" + v.id, plats)}</div>
           <div class="bar" style="margin-top:6px">
             <button class="btn small" data-a="up" title="Move up">↑</button>
@@ -347,8 +430,12 @@ function renderVideos() {
         </div>
       </div></div>`;
   }).join("");
+  for (const [id, src] of Object.entries(editPreviews)) {
+    const img = box.querySelector(`[data-id="${CSS.escape(id)}"] .epreview-img`);
+    if (img) { img.src = src; img.hidden = false; }
+  }
   for (const [id, {src}] of Object.entries(previews)) {
-    const img = box.querySelector(`[data-id="${CSS.escape(id)}"] .preview`);
+    const img = box.querySelector(`[data-id="${CSS.escape(id)}"] .rpreview-img`);
     if (img) { img.src = src; img.hidden = false; }
   }
 }
@@ -361,7 +448,9 @@ $("#videos").addEventListener("change", e => {
     reelChoice[id] = {mode: card.querySelector(".r-mode").value, position: card.querySelector(".r-pos").value,
                       zoom: card.querySelector(".r-zoom").value, seen: seenKey(id)};
   } else if (e.target.dataset.f) {
-    act(() => api("/api/video", {id, [e.target.dataset.f]: e.target.value}).then(() => toast("Saved")));
+    const val = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+    if (["hook", "subtitles"].includes(e.target.dataset.f)) delete editPreviews[id];  // look changed
+    act(() => api("/api/video", {id, [e.target.dataset.f]: val}).then(() => toast("Saved")));
   } else if (e.target.dataset.plat) {
     const plats = [...card.querySelectorAll("[data-plat]")].filter(x => x.checked).map(x => x.dataset.plat);
     act(() => api("/api/video", {id, platforms: plats}));
@@ -386,10 +475,19 @@ $("#videos").addEventListener("click", e => {
                           zoom: card.querySelector(".r-zoom").value});
   if (a === "rpreview") act(async () => {
     b.disabled = true; b.textContent = "Rendering …";
-    try { const r = await api("/api/video/reel-preview", reelOpts()); const img = card.querySelector(".preview");
+    try { const r = await api("/api/video/reel-preview", reelOpts()); const img = card.querySelector(".rpreview-img");
           img.src = r.url + "?t=" + Date.now(); img.hidden = false; previews[id] = {src: img.src, seen: seenKey(id)}; }
     finally { b.disabled = false; b.textContent = "Preview"; }
   });
+  if (a === "epreview") act(async () => {
+    b.disabled = true; b.textContent = "Rendering …";
+    try { const r = await api("/api/video/edit-preview", {id}); const img = card.querySelector(".epreview-img");
+          img.src = r.url + "?t=" + Date.now(); img.hidden = false; editPreviews[id] = img.src; }
+    finally { b.disabled = false; b.textContent = "Preview"; }
+  });
+  if (a === "emake" || a === "eundo") delete editPreviews[id];
+  if (a === "emake") act(() => api("/api/job", {step: "edit", id}).then(() => toast("Editing … this can take a minute")));
+  if (a === "eundo") act(() => api("/api/video/unedit", {id}));
   if (a === "rmake" || a === "runreel") delete previews[id];
   if (a === "runreel") delete reelChoice[id];
   if (a === "rmake") act(() => api("/api/job", {step: "reel", ...reelOpts()}).then(() => toast("Converting … this can take a minute")));
@@ -445,18 +543,32 @@ function fillSettingsDays() {
 }
 $("#settings").onsubmit = e => {
   e.preventDefault();
-  const out = {rules: {}, schedule: {}};
+  const out = {};
   e.target.querySelectorAll("[name]").forEach(el => {
     if (el.dataset.plat) return;
-    let v = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
+    let v = el.type === "checkbox" ? el.checked : (el.type === "number" || "num" in el.dataset) ? Number(el.value) : el.value;
     const [a, b] = el.name.split(".");
-    if (b) out[a][b] = v; else out[a] = v;
+    if (b) (out[a] ||= {})[b] = v; else out[a] = v;
   });
   out.schedule.custom_days = [...document.querySelectorAll("[data-day]")].filter(x => x.checked).map(x => Number(x.dataset.day));
   if (out.schedule.days === "custom" && !out.schedule.custom_days.length) return toast("Pick at least one custom day");
   out.platforms = [...document.querySelectorAll('#defplats [data-plat]')].filter(x => x.checked).map(x => x.dataset.plat);
   act(() => api("/api/settings", out).then(() => toast("Settings saved")));
 };
+let assetKind = null;
+document.querySelectorAll("[data-asset]").forEach(b => b.onclick = () => {
+  assetKind = b.dataset.asset;
+  const f = $("#assetfile"); f.accept = assetKind === "music" ? "audio/*" : "image/png,image/jpeg,image/webp"; f.click();
+});
+$("#assetfile").onchange = e => act(async () => {
+  const f = e.target.files[0]; if (!f) return;
+  await api(`/api/asset-upload?kind=${assetKind}&name=${encodeURIComponent(f.name)}`, f, true);
+  e.target.value = ""; toast(`${assetKind === "music" ? "Music" : "Logo"} saved`);
+});
+document.querySelectorAll("[data-clear]").forEach(b => b.onclick = () => {
+  const [a, k] = b.dataset.clear.split(".");
+  act(() => api("/api/settings", {[a]: {[k]: ""}}).then(() => toast("Removed")));
+});
 try { $("#tzlist").innerHTML = Intl.supportedValuesOf("timeZone").map(z => `<option value="${z}">`).join(""); } catch (_) {}
 
 // ---------- style ----------

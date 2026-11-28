@@ -27,13 +27,17 @@ class CaptionResult:
     source: str = "ai"
 
 
-def transcribe_video(client: GroqClient, video: Path, model: str, language: str | None = None) -> str:
+def transcribe_video(client: GroqClient, video: Path, model: str, language: str | None = None) -> tuple[str, list]:
+    """Speech to text. Returns (transcript, words with timings for subtitles)."""
+    from .editor import words_from_transcription
+
     info = media.probe(video)
     if not info.has_audio:
-        return ""
+        return "", []
     with tempfile.TemporaryDirectory() as tmp:
         audio = media.extract_audio(video, Path(tmp) / "audio.mp3", max_seconds=MAX_TRANSCRIBE_SECONDS)
-        return client.transcribe(audio, model=model, language=language)
+        result = client.transcribe_detailed(audio, model=model, language=language)
+    return result["text"], words_from_transcription(result)
 
 
 LANG_CODES = {"english": "en", "filipino": "tl", "tagalog": "tl", "spanish": "es", "portuguese": "pt",
