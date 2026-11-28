@@ -61,3 +61,44 @@ def test_transcribe_detailed_asks_for_word_timings(tmp_path, monkeypatch):
     sent = c.session.calls[0][1]
     assert sent["response_format"] == "verbose_json" and sent["timestamp_granularities[]"] == ["word", "segment"]
     assert r["words"][0]["word"] == "hi"
+
+
+def test_model_missing_and_pick_model(monkeypatch):
+    err = GroqError("Groq API error 404: The model `x` does not exist", 404, "model_not_found")
+    assert err.model_missing and not GroqError("rate limited", 429).model_missing
+    c = client_with([], monkeypatch)
+
+    class R:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"data": [{"id": "whisper-large-v3"}, {"id": "meta-llama/llama-prompt-guard-2-22m"},
+                             {"id": "qwen/qwen3.8-27b"}, {"id": "some-new-model"}]}
+
+    c.session.get = lambda url, timeout=None: R()
+    assert c.pick_model("chat") == "qwen/qwen3.8-27b"
+    assert c.pick_model("transcribe") == "whisper-large-v3"
+
+
+def test_pipeline_switches_retired_caption_model(tmp_path, monkeypatch):
+    from autopost import captions, pipeline
+    from autopost.config import Config
+
+    cfg = Config()
+    cfg.update({"caption_model": "retired-model"})
+    calls = []
+
+    class C:
+        def pick_model(self, kind):
+            return "openai/gpt-oss-120b"
+
+    def call(model):
+        calls.append(model)
+        if model == "retired-model":
+            raise GroqError("The model `retired-model` does not exist", 404, "model_not_found")
+        return "ok"
+
+    assert pipeline.with_model(cfg, C(), "chat", call, lambda m: None) == "ok"
+    assert calls == ["retired-model", "openai/gpt-oss-120b"]
+    assert Config().data["caption_model"] == "openai/gpt-oss-120b"  # remembered

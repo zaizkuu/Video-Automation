@@ -25,7 +25,7 @@ def app_dir() -> Path:
 DEFAULTS: dict[str, Any] = {
     "groq_api_key": "",
     "transcribe_model": "whisper-large-v3-turbo",
-    "caption_model": "llama-3.3-70b-versatile",
+    "caption_model": "openai/gpt-oss-120b",
     "queue_dir": str(Path.home() / "AutoPost" / "to-post"),
     "platforms": list(PLATFORMS),
     "rules": {
@@ -65,7 +65,7 @@ DEFAULTS: dict[str, Any] = {
         "min_silence": 0.6,       # only cut pauses at least this long (seconds)
         "silence_padding": 0.15,  # keep this much of each pause so speech isn't clipped
         "hook": False,            # big title at the start
-        "hook_from_title": True,  # use the AI title when a video has no hook text
+        "hook_from_title": True,  # use the AI-written hook (or title) when a video has no hook text
         "hook_seconds": 3.0,
         "hook_text_color": "#000000",
         "hook_box_color": "#FFFFFF",

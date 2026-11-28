@@ -11,8 +11,21 @@ BASE_URL = "https://api.groq.com/openai/v1"
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # free-tier upload limit
 
 
+# Preferred models, best first. Groq retires models now and then, so the client can fall back.
+CHAT_MODELS = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+TRANSCRIBE_MODELS = ["whisper-large-v3-turbo", "whisper-large-v3"]
+
+
 class GroqError(RuntimeError):
-    pass
+    def __init__(self, message: str, status: int = 0, code: str = ""):
+        super().__init__(message)
+        self.status, self.code = status, code
+
+    @property
+    def model_missing(self) -> bool:
+        text = str(self).lower()
+        return self.status == 404 or self.code in {"model_not_found", "model_decommissioned"} or \
+            ("model" in text and ("decommissioned" in text or "does not exist" in text))
 
 
 class GroqClient:
@@ -51,12 +64,37 @@ class GroqClient:
                 continue
             if resp.status_code >= 400:
                 try:
-                    msg = resp.json().get("error", {}).get("message", resp.text)
-                except ValueError:
-                    msg = resp.text
-                raise GroqError(f"Groq API error {resp.status_code}: {msg[:300]}")
+                    err = resp.json().get("error", {}) or {}
+                    msg, code = err.get("message", resp.text), str(err.get("code", ""))
+                except (ValueError, AttributeError):
+                    msg, code = resp.text, ""
+                raise GroqError(f"Groq API error {resp.status_code}: {msg[:300]}", resp.status_code, code)
             return resp.json()
         raise GroqError("Groq API kept failing; try again later.")
+
+    def list_models(self) -> list[str]:
+        try:
+            resp = self.session.get(f"{self.base_url}/models", timeout=30)
+            resp.raise_for_status()
+            return [m["id"] for m in resp.json().get("data", []) if m.get("active", True)]
+        except (requests.RequestException, ValueError, KeyError) as exc:
+            raise GroqError(f"Could not list Groq models: {exc}") from exc
+
+    def pick_model(self, kind: str) -> str:
+        """An available model for 'chat' or 'transcribe', from the preference list."""
+        available = self.list_models()
+        prefs = CHAT_MODELS if kind == "chat" else TRANSCRIBE_MODELS
+        for name in prefs:
+            if name in available:
+                return name
+        if kind == "transcribe":
+            found = [m for m in available if "whisper" in m]
+        else:
+            skip = ("whisper", "guard", "tts", "embed", "compound", "orpheus")
+            found = [m for m in available if not any(s in m.lower() for s in skip)]
+        if not found:
+            raise GroqError(f"No usable {kind} model on this Groq account")
+        return found[0]
 
     def transcribe(self, audio: Path, model: str, language: str | None = None) -> str:
         return self.transcribe_detailed(audio, model, language, words=False)["text"]

@@ -181,7 +181,7 @@ label.inline input { width: auto; }
         </div>
         <h2 style="margin-top:12px">Hook text</h2>
         <label class="inline"><input type="checkbox" name="edit.hook"> Show a hook title at the start</label>
-        <label class="inline"><input type="checkbox" name="edit.hook_from_title"> Use the AI title when a video has no hook</label>
+        <label class="inline"><input type="checkbox" name="edit.hook_from_title"> Use the AI-written hook when a video has none</label>
         <div class="grid">
           <div><label>Show it for (seconds)</label><input type="number" min="1" max="10" step="0.5" name="edit.hook_seconds"></div>
           <div><label>Hook text colour</label><input type="color" name="edit.hook_text_color"></div>
@@ -335,7 +335,7 @@ function editBox(v) {
   return `<div class="reelbox editbox small">
     <b>Auto edit</b> <span class="muted">${v.pre_edit_file ? esc(v.edit_summary) : "not edited yet"}</span>
     <div class="two">
-      <div><label>Hook text (blank = title)</label><input data-f="hook" value="${esc(v.hook)}" maxlength="150" placeholder="${esc(v.title)}"></div>
+      <div><label>Hook text (blank = AI hook)</label><input data-f="hook" value="${esc(v.hook)}" maxlength="150" placeholder="${esc(v.ai_hook || v.title)}"></div>
       <div><label>&nbsp;</label><label class="inline"><input type="checkbox" data-f="edit_skip" ${v.edit_skip ? "checked" : ""}> Don't auto-edit this video</label></div>
     </div>
     <label>Subtitles: fix any wrong words, one line per subtitle (${lines.length})</label>

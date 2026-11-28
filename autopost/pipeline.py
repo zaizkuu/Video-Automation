@@ -97,6 +97,23 @@ def run_reels(project: Project, cfg: Config, log: Log = _print, force: bool = Fa
     return done
 
 
+def with_model(cfg: Config, client: GroqClient, kind: str, call: Callable, log: Log = _print):
+    """Run call(model); if Groq says the model is gone, switch to an available one and remember it."""
+    key = "caption_model" if kind == "chat" else "transcribe_model"
+    try:
+        return call(cfg.data[key])
+    except GroqError as exc:
+        if not exc.model_missing:
+            raise
+        new = client.pick_model(kind)
+        if new == cfg.data[key]:
+            raise
+        log(f"Groq model {cfg.data[key]} is not available; switching to {new} (saved in settings).")
+        cfg.data[key] = new
+        cfg.save()
+        return call(new)
+
+
 def run_captions(project: Project, cfg: Config, log: Log = _print, force: bool = False,
                  only: list[Video] | None = None) -> int:
     rules = cfg.rules
@@ -116,13 +133,17 @@ def run_captions(project: Project, cfg: Config, log: Log = _print, force: bool =
                 transcribe(project, cfg, v, client, log)
             if client:
                 log(f"[{v.id}] writing caption …")
-                result = captions.write_caption(client, cfg.data["caption_model"], v.transcript, name, rules, style)
+                result = with_model(cfg, client, "chat", lambda m: captions.write_caption(
+                    client, m, v.transcript, name, rules, style), log)
             else:
                 result = captions.offline_caption(name, v.transcript, rules)
         except (GroqError, media.MediaError) as exc:
             log(f"[{v.id}] caption failed: {exc}")
             continue
-        v.title, v.caption = result.title, result.caption
+        old_hook = hook_text(cfg, v)
+        v.title, v.caption, v.ai_hook = result.title, result.caption, result.hook
+        if v.pre_edit_file and cfg.edit.get("hook") and hook_text(cfg, v) != old_hook:
+            v.edit_stale = True  # the hook burned into the video came from the old caption
         v.keywords, v.hashtags, v.caption_source = result.keywords, result.hashtags, result.source
         project.save()  # keep progress if a later video fails
         done += 1
@@ -135,8 +156,8 @@ def transcribe(project: Project, cfg: Config, v: Video, client: GroqClient, log:
     lang = captions.LANG_CODES.get(str(cfg.rules.get("language", "")).lower())
     source = v.pre_edit_file or v.file
     log(f"[{v.id}] listening to {source} …")
-    v.transcript, v.words = captions.transcribe_video(client, project.file_path(source),
-                                                      cfg.data["transcribe_model"], lang)
+    v.transcript, v.words = with_model(cfg, client, "transcribe", lambda m: captions.transcribe_video(
+        client, project.file_path(source), m, lang), log)
     v.cues = []  # rebuilt from the new words
 
 
@@ -150,7 +171,9 @@ def subtitle_cues(cfg: Config, v: Video) -> list[dict]:
 def hook_text(cfg: Config, v: Video) -> str:
     if v.hook.strip():
         return v.hook.strip()
-    return v.title.strip() if cfg.edit.get("hook_from_title", True) else ""
+    if not cfg.edit.get("hook_from_title", True):
+        return ""
+    return (v.ai_hook or v.title).strip()
 
 
 def edit_options(cfg: Config, **overrides) -> editor.EditOptions:

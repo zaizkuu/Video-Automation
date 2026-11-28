@@ -25,6 +25,7 @@ class CaptionResult:
     keywords: list[str] = field(default_factory=list)
     hashtags: list[str] = field(default_factory=list)
     source: str = "ai"
+    hook: str = ""
 
 
 def transcribe_video(client: GroqClient, video: Path, model: str, language: str | None = None) -> tuple[str, list]:
@@ -64,6 +65,9 @@ def build_messages(transcript: str, filename: str, rules: dict, style: StyleStor
         f"and use most of them naturally inside the caption.",
         f"Caption length: at most {max_chars} characters. Start with a hook line.",
         f"Title: at most 90 characters, for YouTube; include the main keyword.",
+        "Hook: at most 6 words, shown big on screen in the first seconds to stop people scrolling "
+        "(a promise or curiosity gap, in the same language).",
+        "Every tip, step, number or claim in the caption must actually be said in the transcript.",
     ]
     if want_tags:
         lines.append(f"Give {n_tags} relevant hashtags (without spaces), but do NOT put them inside the caption text.")
@@ -78,7 +82,7 @@ def build_messages(transcript: str, filename: str, rules: dict, style: StyleStor
         lines += [f"<example>\n{e}\n</example>" for e in examples]
     lines.append(f"Video file name: {filename}")
     lines.append(f"Transcript:\n<transcript>\n{transcript[:12000] or '(no speech detected)'}\n</transcript>")
-    lines.append('JSON shape: {"title": str, "caption": str, "keywords": [str], "hashtags": [str]}')
+    lines.append('JSON shape: {"title": str, "hook": str, "caption": str, "keywords": [str], "hashtags": [str]}')
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(lines)}]
 
 
@@ -103,7 +107,8 @@ def clean_result(raw: str, rules: dict) -> CaptionResult:
     # hashtags live in their own list; keep the caption clean either way
     caption = re.sub(r"[ \t]{2,}", " ", HASHTAG_RE.sub("", caption)).strip()
     title = str(data.get("title", "")).strip().strip('"')[:100]
-    return CaptionResult(title=title, caption=caption, keywords=keywords, hashtags=hashtags, source="ai")
+    hook = " ".join(str(data.get("hook", "")).strip().strip('"').split()[:8])
+    return CaptionResult(title=title, caption=caption, keywords=keywords, hashtags=hashtags, source="ai", hook=hook)
 
 
 def write_caption(client: GroqClient, model: str, transcript: str, filename: str, rules: dict,
@@ -114,6 +119,8 @@ def write_caption(client: GroqClient, model: str, transcript: str, filename: str
         try:
             return clean_result(client.chat(messages, model=model, json_mode=True), rules)
         except (GroqError, json.JSONDecodeError) as exc:
+            if isinstance(exc, GroqError) and (exc.model_missing or exc.status in (401, 403)):
+                raise  # retrying won't help; let the caller switch model or report the key
             last_error = exc
     raise GroqError(f"Could not get a caption: {last_error}")
 

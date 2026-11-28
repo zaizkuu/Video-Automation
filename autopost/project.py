@@ -32,7 +32,8 @@ class Video:
     edit_stale: bool = False        # subtitles/hook changed since the edit was rendered
     words: list[dict] = field(default_factory=list)  # [{"w", "s", "e"}] spoken words with timings
     cues: list[dict] = field(default_factory=list)   # subtitle groups built from `words` (editable)
-    hook: str = ""                  # on-screen hook text (blank = use the title if enabled)
+    hook: str = ""                  # on-screen hook text typed by the user
+    ai_hook: str = ""               # short hook written with the caption (used when `hook` is blank)
     transcript: str = ""
     title: str = ""
     caption: str = ""
