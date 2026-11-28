@@ -1,0 +1,93 @@
+# AutoPost
+
+A Python tool for posting short-form videos. You drop in your videos and AutoPost:
+
+1. **Writes SEO captions.** It transcribes each video's speech with Groq Whisper, then writes a title, a caption and keyword phrases. You can also have it add hashtags. If you've given it examples of your past captions, it writes in your style.
+2. **Picks a cover thumbnail.** It chooses a good frame from each video and saves it next to the video. The cover is portrait or landscape to match the video. You can pick a different frame or use your own image instead.
+3. **Plans posting times.** You choose the days (every day, weekdays, Mon/Wed/Fri, weekends or custom), a daily time window and a time zone. Times are spaced out automatically, and you can override any of them by hand.
+4. **Checks everything before you post.** It catches times in the past, two posts at the same time, posts too close together, daily caps, caption and title length limits, TikTok's 10-day scheduling limit, missing covers and bad affiliate links.
+5. **Hands off for posting.** It writes a step-by-step prompt for a browser agent, such as Claude in Chrome, that schedules each video in your own logged-in browser on TikTok, Facebook, Instagram and YouTube. It also writes a `manifest.json`, a `schedule.csv` for any scheduler tool and a `calendar.html`.
+6. **Adds affiliate links.** You can attach a TikTok Shop product link to the TikTok post and a Shopee affiliate link to the Facebook caption.
+
+You can use all of this from a **drag-and-drop web app** that runs only on your own computer, or from the **command line**.
+
+## Install
+
+You need **Python 3.10+** and **ffmpeg** on your PATH (`brew install ffmpeg`, `winget install ffmpeg`, or `apt install ffmpeg`).
+
+```bash
+git clone <this repo> && cd Video-Automation
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e .
+```
+
+To get real AI captions, get a free API key at [console.groq.com](https://console.groq.com) and save it:
+
+```bash
+autopost config set groq_api_key gsk_...
+```
+
+(Or set the `GROQ_API_KEY` environment variable.) Without a key, AutoPost writes simple placeholder captions so you can still try everything else.
+
+## Use the app
+
+```bash
+autopost ui
+```
+
+The app opens at `http://127.0.0.1:8765`. It has four tabs:
+
+- **Queue:** drop videos, press **Run everything**, then edit captions, times, covers, affiliate links and platforms for each video.
+- **Schedule & rules:** set days, time window, posts per day, time zone, keyword count, hashtags, language and default platforms.
+- **Caption style:** paste your past captions or upload TXT, DOCX or PDF files.
+- **Hand off:** create the posting prompt, copy it into your browser agent, and open the calendar.
+
+## Use the command line
+
+```bash
+autopost add ~/Desktop/new-videos/            # copies them into the to-post folder
+autopost style add old_captions.docx          # optional: learn your voice
+autopost run                                  # captions + covers + schedule + check
+autopost list
+autopost set-time v003 "2026-12-05 19:30"     # pick a time by hand ('auto' to undo)
+autopost move v004 up                         # change the order, then `autopost schedule`
+autopost thumbs v002 --at 4.5                 # cover = frame at 4.5 s (or --image cover.png)
+autopost affiliate v001 --tiktok-shop https://... --shopee https://...
+autopost schedule --days mwf --window 10:00-20:00 --per-day 6 --tz Asia/Manila
+autopost check
+autopost handoff --platforms tiktok,facebook --print
+```
+
+Run `autopost <command> -h` for all options and `autopost config show` to see every setting.
+
+## Scheduling rules
+
+| Rule | Default |
+|---|---|
+| Fewer than 10 videos | all on one day |
+| 10 or more videos | **auto-space**: spread evenly over your allowed days, `per_day` each (max **100/day**) |
+| Times you pick by hand | kept as they are and avoided by the planner; at most **20/day** |
+| Daily window | 09:00 to 21:00, on a 5-minute grid |
+| Minimum gap between posts | 30 minutes |
+| First post | at least 20 minutes from now |
+| Time zone | this computer's, or any IANA zone such as `America/New_York` |
+| Random offset per post | 0 minutes (`jitter_minutes`) |
+
+## Files
+
+- `~/.autopost/config.json` stores your settings and Groq key, kept on your computer only. `~/.autopost/style.json` stores your caption examples.
+- The to-post folder (default `~/AutoPost/to-post`) holds the videos, the `*.cover.jpg` covers, `queue.json` and the hand-off files.
+
+## Notes and limits
+
+- **AutoPost doesn't log in to or post to your social accounts itself.** The hand-off prompt is for an agent driving *your* browser, where you're already logged in. You can also follow it by hand or import `schedule.csv` into a scheduler tool. Automating social sites can go against their terms, so the risk to your accounts is yours.
+- TikTok needs a Creator or Business account to schedule, and you can only schedule up to 10 days ahead. The prompt tells the agent to always use **Everyone** visibility.
+- Affiliate links only work if you have your own TikTok Shop affiliate or Shopee Affiliate access.
+- Groq model names can change. If one is retired, update `transcribe_model` / `caption_model` in settings.
+
+## Development
+
+```bash
+pip install -e '.[dev]'
+pytest
+```

@@ -1,0 +1,146 @@
+"""Settings stored on the user's own computer (~/.autopost/config.json)."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+PLATFORMS = ["tiktok", "facebook", "instagram", "youtube"]
+
+PLATFORM_NAMES = {
+    "tiktok": "TikTok",
+    "facebook": "Facebook",
+    "instagram": "Instagram",
+    "youtube": "YouTube",
+}
+
+
+def app_dir() -> Path:
+    return Path(os.environ.get("AUTOPOST_HOME", Path.home() / ".autopost"))
+
+
+DEFAULTS: dict[str, Any] = {
+    "groq_api_key": "",
+    "transcribe_model": "whisper-large-v3-turbo",
+    "caption_model": "llama-3.3-70b-versatile",
+    "queue_dir": str(Path.home() / "AutoPost" / "to-post"),
+    "platforms": list(PLATFORMS),
+    "rules": {
+        "keywords": 10,          # keyword phrases woven into each caption
+        "hashtags": False,       # add hashtags?
+        "hashtag_count": 5,
+        "language": "English",
+        "max_caption_chars": 600,
+        "affiliate_label": "Shop here (affiliate link)",
+    },
+    "schedule": {
+        "days": "everyday",      # everyday | weekdays | mwf | weekends | custom
+        "custom_days": [],       # 0=Mon ... 6=Sun, used when days == custom
+        "start_date": "",        # YYYY-MM-DD, blank = today
+        "window_start": "09:00",
+        "window_end": "21:00",
+        "per_day": 10,           # target posts per day in auto-space mode (max 100)
+        "one_day_threshold": 10,  # fewer videos than this -> all on one day
+        "timezone": "",          # blank = this computer's time zone
+        "min_gap_minutes": 30,
+        "lead_minutes": 20,      # first post at least this far in the future
+        "jitter_minutes": 0,     # random +/- offset so times look less robotic
+    },
+}
+
+
+def _merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+class Config:
+    def __init__(self, path: Path | None = None):
+        self.path = path or app_dir() / "config.json"
+        data: dict[str, Any] = {}
+        if self.path.exists():
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        self.data = _merge(DEFAULTS, data)
+
+    # --- convenience -------------------------------------------------
+    @property
+    def groq_api_key(self) -> str:
+        return os.environ.get("GROQ_API_KEY") or self.data.get("groq_api_key", "")
+
+    @property
+    def queue_dir(self) -> Path:
+        return Path(self.data["queue_dir"]).expanduser()
+
+    @property
+    def rules(self) -> dict:
+        return self.data["rules"]
+
+    @property
+    def schedule(self) -> dict:
+        return self.data["schedule"]
+
+    @property
+    def platforms(self) -> list[str]:
+        return [p for p in self.data.get("platforms", PLATFORMS) if p in PLATFORMS]
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+        try:
+            os.chmod(self.path, 0o600)  # the API key lives here
+        except OSError:
+            pass
+
+    def update(self, changes: dict) -> None:
+        self.data = _merge(self.data, changes)
+
+    def set_dotted(self, key: str, raw: str) -> None:
+        """Set e.g. 'rules.keywords' from a CLI string, keeping the existing type."""
+        parts = key.split(".")
+        node = self.data
+        for part in parts[:-1]:
+            if part not in node or not isinstance(node[part], dict):
+                raise KeyError(f"Unknown setting: {key}")
+            node = node[part]
+        leaf = parts[-1]
+        if leaf not in node:
+            raise KeyError(f"Unknown setting: {key}")
+        node[leaf] = coerce(raw, node[leaf])
+
+    def public(self) -> dict:
+        """Config safe to show in the UI (API key masked)."""
+        out = copy.deepcopy(self.data)
+        key = self.groq_api_key
+        out["groq_api_key"] = ""
+        out["groq_api_key_set"] = bool(key)
+        out["groq_api_key_hint"] = f"…{key[-4:]}" if len(key) > 8 else ""
+        return out
+
+
+def coerce(raw: Any, current: Any) -> Any:
+    if not isinstance(raw, str):
+        return raw
+    if isinstance(current, bool):
+        return raw.strip().lower() in {"1", "true", "yes", "on", "y"}
+    if isinstance(current, int):
+        return int(raw)
+    if isinstance(current, float):
+        return float(raw)
+    if isinstance(current, list):
+        items = [x.strip() for x in raw.split(",") if x.strip()]
+        if current and isinstance(current[0], int) or key_is_int_list(items):
+            return [int(x) for x in items]
+        return items
+    return raw
+
+
+def key_is_int_list(items: list[str]) -> bool:
+    return bool(items) and all(x.lstrip("-").isdigit() for x in items)

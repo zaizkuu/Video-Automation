@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autopost"
+version = "0.1.0"
+description = "Drop in short videos; get SEO captions, cover thumbnails, a checked posting schedule and a hand-off plan for TikTok, Facebook, Instagram and YouTube."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "requests>=2.28",
+    "tzdata; platform_system == 'Windows'",
+    "python-docx>=1.0",
+    "pypdf>=4.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+autopost = "autopost.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["autopost*"]
+
+[tool.setuptools.package-data]
+autopost = ["web/*"]

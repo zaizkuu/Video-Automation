@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoPost</title>
+<style>
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --fg: #1c1b19; --muted: #6d6a63; --line: #e3e0d9;
+  --accent: #2f6fed; --accent-fg: #fff; --ok: #1f8a4c; --warn: #b26a00; --err: #c62f2f;
+  --soft: #eef2fd; --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #141412; --panel: #1d1c1a; --fg: #ecebe7; --muted: #a29f97; --line: #34322e;
+          --accent: #6b9bff; --accent-fg: #0b0b0a; --ok: #4cc67f; --warn: #f0a640; --err: #ff6b6b; --soft: #1f2639; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; padding: 16px 20px 8px; }
+header h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+header .meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+nav { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+nav button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; color: var(--muted); font: inherit; cursor: pointer; white-space: nowrap; }
+nav button.on { color: var(--fg); border-color: var(--accent); font-weight: 600; }
+main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+.tab { display: none; } .tab.on { display: block; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+.btn { text-decoration: none; display: inline-block; font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--fg); padding: 7px 12px; border-radius: 8px; cursor: pointer; }
+.btn:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+button.danger { color: var(--err); }
+button:disabled { opacity: .5; cursor: default; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#drop { border: 2px dashed var(--line); border-radius: var(--radius); padding: 22px; text-align: center; cursor: pointer; background: var(--panel); margin-bottom: 14px; }
+#drop.over { border-color: var(--accent); background: var(--soft); }
+#drop b { display: block; font-size: 15px; margin-bottom: 4px; }
+input, select, textarea { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; width: 100%; }
+textarea { resize: vertical; min-height: 70px; }
+label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+label.inline { display: inline-flex; gap: 6px; align-items: center; margin: 4px 12px 4px 0; color: var(--fg); font-size: 13px; }
+label.inline input { width: auto; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0 14px; }
+.video { display: grid; grid-template-columns: 120px 1fr; gap: 14px; }
+.thumb { width: 120px; aspect-ratio: 9/16; border-radius: 8px; background: var(--line) center/cover no-repeat; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; overflow: hidden; }
+.thumb.landscape { aspect-ratio: 16/9; } .thumb.square { aspect-ratio: 1; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; }
+.vhead { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.vhead .file { font-weight: 600; overflow-wrap: anywhere; }
+.pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.pill.ready { color: var(--ok); border-color: var(--ok); } .pill.handed_off { color: var(--accent); border-color: var(--accent); }
+.pill.manual { color: var(--warn); border-color: var(--warn); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.chip { font-size: 11px; background: var(--soft); border-radius: 6px; padding: 1px 6px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.issues li { margin: 3px 0; } .issues .error { color: var(--err); } .issues .warning { color: var(--warn); }
+#log { white-space: pre-wrap; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; max-height: 220px; overflow: auto; margin: 0; }
+#toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: calc(100% - 32px); }
+#toast.on { opacity: .95; }
+.days label.inline { margin-right: 8px; }
+.empty { text-align: center; padding: 30px 10px; }
+@media (max-width: 640px) {
+  .video { grid-template-columns: 1fr; } .thumb { width: 110px; }
+  .two { grid-template-columns: 1fr; } main { padding: 12px 16px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>AutoPost</h1>
+  <span class="meta" id="meta"></span>
+</header>
+<nav>
+  <button data-tab="queue" class="on">Queue</button>
+  <button data-tab="settings">Schedule &amp; rules</button>
+  <button data-tab="style">Caption style</button>
+  <button data-tab="handoff">Hand off</button>
+</nav>
+<main>
+  <!-- QUEUE -->
+  <section class="tab on" id="tab-queue">
+    <div id="drop" tabindex="0">
+      <b>Drop videos here</b>
+      <span class="muted">or click to choose. Copies go into your to-post folder.</span>
+      <input type="file" id="pick" accept="video/*,.mov,.mkv" multiple hidden>
+    </div>
+    <div class="panel">
+      <div class="bar">
+        <button class="btn primary" data-job="run">Run everything</button>
+        <button class="btn" data-job="captions">Write captions</button>
+        <button class="btn" data-job="thumbs">Pick covers</button>
+        <button class="btn" data-job="schedule">Plan times</button>
+        <button class="btn" data-job="check">Check</button>
+        <label class="inline small"><input type="checkbox" id="force"> redo existing</label>
+        <span class="muted small" id="jobstate"></span>
+      </div>
+      <pre id="log" class="muted"></pre>
+      <ul class="issues small" id="issues"></ul>
+    </div>
+    <div id="videos"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="tab" id="tab-settings">
+    <form id="settings">
+      <div class="panel">
+        <h2>Posting days and times</h2>
+        <div class="grid">
+          <div><label>Days</label>
+            <select name="schedule.days">
+              <option value="everyday">Every day</option><option value="weekdays">Weekdays</option>
+              <option value="mwf">Mon · Wed · Fri</option><option value="weekends">Weekends</option>
+              <option value="custom">Custom days</option>
+            </select></div>
+          <div><label>First day (blank = today)</label><input type="date" name="schedule.start_date"></div>
+          <div><label>Daily window start</label><input type="time" name="schedule.window_start"></div>
+          <div><label>Daily window end</label><input type="time" name="schedule.window_end"></div>
+        </div>
+        <div class="days" id="customdays"></div>
+        <div class="grid">
+          <div><label>Posts per day (auto-space, max 100)</label><input type="number" min="1" max="100" name="schedule.per_day"></div>
+          <div><label>All on one day when fewer than</label><input type="number" min="1" max="100" name="schedule.one_day_threshold"></div>
+          <div><label>Minimum minutes between posts</label><input type="number" min="0" name="schedule.min_gap_minutes"></div>
+          <div><label>First post at least N minutes from now</label><input type="number" min="0" name="schedule.lead_minutes"></div>
+          <div><label>Random ± minutes per post</label><input type="number" min="0" max="60" name="schedule.jitter_minutes"></div>
+          <div><label>Time zone (blank = this computer)</label><input name="schedule.timezone" list="tzlist" placeholder="e.g. Asia/Manila"><datalist id="tzlist"></datalist></div>
+        </div>
+        <p class="small muted">Fewer videos than the threshold all post on one day. More switch to auto-space across your days. Hand-picked times stay put and are limited to 20 a day.</p>
+      </div>
+      <div class="panel">
+        <h2>Caption rules</h2>
+        <div class="grid">
+          <div><label>Language</label><input name="rules.language"></div>
+          <div><label>Keyword phrases per caption</label><input type="number" min="0" max="30" name="rules.keywords"></div>
+          <div><label>Max caption length (characters)</label><input type="number" min="50" max="2200" name="rules.max_caption_chars"></div>
+          <div><label>Hashtags per post</label><input type="number" min="0" max="30" name="rules.hashtag_count"></div>
+        </div>
+        <label class="inline"><input type="checkbox" name="rules.hashtags"> Add hashtags</label>
+        <label>Label in front of Shopee links on Facebook</label><input name="rules.affiliate_label">
+      </div>
+      <div class="panel">
+        <h2>Platforms and account</h2>
+        <div id="defplats"></div>
+        <div class="grid">
+          <div><label>Groq API key (free at console.groq.com)</label><input type="password" name="groq_api_key" autocomplete="off" id="keyinput"></div>
+          <div><label>To-post folder</label><input name="queue_dir"></div>
+          <div><label>Speech-to-text model</label><input name="transcribe_model"></div>
+          <div><label>Caption model</label><input name="caption_model"></div>
+        </div>
+        <p class="small muted">Settings and the key are stored only on this computer, in ~/.autopost.</p>
+      </div>
+      <button class="btn primary" type="submit">Save settings</button>
+    </form>
+  </section>
+
+  <!-- STYLE -->
+  <section class="tab" id="tab-style">
+    <div class="panel">
+      <h2>Teach it your style</h2>
+      <p class="muted" id="stylecount"></p>
+      <label>Paste past captions (separate them with a blank line)</label>
+      <textarea id="styletext" rows="8"></textarea>
+      <div class="bar" style="margin-top:8px">
+        <button class="btn primary" id="styleadd">Add examples</button>
+        <button class="btn" id="stylefilebtn">Upload TXT / DOCX / PDF</button>
+        <input type="file" id="stylefile" accept=".txt,.md,.docx,.pdf" hidden multiple>
+        <button class="btn danger" id="styleclear">Forget style</button>
+      </div>
+      <label>Style notes (optional): tone, words to use or avoid, sign-off line</label>
+      <textarea id="stylenotes" rows="3"></textarea>
+      <div class="bar" style="margin-top:8px"><button class="btn" id="notessave">Save notes</button></div>
+    </div>
+  </section>
+
+  <!-- HANDOFF -->
+  <section class="tab" id="tab-handoff">
+    <div class="panel">
+      <h2>Hand off for posting</h2>
+      <p class="muted">Creates a step-by-step job for a browser agent (for example Claude in Chrome) that schedules each video in your own logged-in browser, plus a calendar and CSV you can use with any scheduler.</p>
+      <div id="hoplats"></div>
+      <label class="inline"><input type="checkbox" id="hoforce"> create even if the check found errors</label>
+      <div class="bar" style="margin-top:8px">
+        <button class="btn primary" id="hobtn">Create hand-off</button>
+        <button class="btn" id="hocopy" disabled>Copy prompt</button>
+        <a class="btn small" id="hocal" href="/calendar" target="_blank" hidden>Open calendar</a>
+      </div>
+      <label>Prompt</label>
+      <textarea id="hoprompt" rows="16" readonly></textarea>
+      <p class="small muted" id="hofiles"></p>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const TOKEN = "__TOKEN__";
+const NAMES = {tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram", youtube: "YouTube"};
+const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+let S = null, pollTimer = null;
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2600); }
+
+async function api(path, body, raw) {
+  const opt = {method: body === undefined ? "GET" : "POST", headers: {"X-AutoPost-Token": TOKEN}};
+  if (raw) opt.body = body;
+  else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+async function act(fn) { try { await fn(); } catch (e) { toast(e.message); } await refresh(); }
+
+// ---------- tabs ----------
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.id === "tab-" + b.dataset.tab));
+});
+
+// ---------- state ----------
+async function refresh() {
+  S = await api("/api/state");
+  $("#meta").textContent = `${S.videos.length} video(s) · times in ${S.timezone} · folder ${S.queue_dir}`;
+  renderJob(); renderIssues(); renderVideos(); renderStyle();
+  if (!document.activeElement || !$("#settings").contains(document.activeElement)) fillSettings();
+  if (S.job.running && !pollTimer) pollTimer = setInterval(async () => { await refresh(); }, 1000);
+  if (!S.job.running && pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+function renderJob() {
+  const j = S.job;
+  $("#jobstate").textContent = j.running ? `Working: ${j.step} …` : (j.error ? "Last step failed" : "");
+  $("#log").textContent = (j.log || []).join("\n");
+  document.querySelectorAll("[data-job]").forEach(b => b.disabled = j.running);
+}
+function renderIssues() {
+  $("#issues").innerHTML = (S.issues || []).map(i =>
+    `<li class="${i.level}">${i.level === "error" ? "✗" : "!"} <b>${esc(i.video_id || "queue")}</b> ${esc(i.message)}</li>`).join("");
+}
+
+function platformBoxes(name, selected) {
+  return S.platforms_all.map(p => `<label class="inline"><input type="checkbox" data-plat="${p}" name="${name}" ${selected.includes(p) ? "checked" : ""}> ${NAMES[p]}</label>`).join("");
+}
+
+function renderVideos() {
+  const box = $("#videos");
+  if (box.contains(document.activeElement) && document.activeElement.matches('textarea, input:not([type]), input[type="number"]')) return; // don't clobber typing
+  if (!S.videos.length) { box.innerHTML = `<div class="panel empty muted">No videos yet. Drop some above.</div>`; return; }
+  const defaults = S.config.platforms;
+  box.innerHTML = S.videos.map(v => {
+    const plats = v.platforms.length ? v.platforms : defaults;
+    const thumb = v.thumb_url ? `<img src="${esc(v.thumb_url)}?t=${Date.now()}" alt="cover">` : "no cover";
+    return `<div class="panel" data-id="${esc(v.id)}">
+      <div class="video">
+        <div>
+          <div class="thumb ${esc(v.orientation)}">${thumb}</div>
+          <div class="bar small" style="margin-top:6px;gap:4px">
+            <input type="number" step="0.1" min="0" placeholder="sec" class="at" style="width:62px" title="Use the frame at this second">
+            <button class="btn small" data-a="frame">Use frame</button>
+            <button class="btn small" data-a="repick">Auto</button>
+            <button class="btn small" data-a="upcover">Upload</button>
+            <input type="file" accept="image/*" class="coverfile" hidden>
+          </div>
+        </div>
+        <div>
+          <div class="vhead">
+            <span class="muted">#${v.index}</span><span class="file">${esc(v.file)}</span>
+            <span class="pill">${esc(v.orientation || "?")} · ${Math.round(v.duration)}s</span>
+            <span class="pill ${esc(v.status)}">${esc(v.status.replace("_", " "))}</span>
+            ${v.caption_source ? `<span class="pill">caption: ${esc(v.caption_source)}</span>` : ""}
+          </div>
+          <label>Title (YouTube)</label><input data-f="title" value="${esc(v.title)}" maxlength="100">
+          <label>Caption</label><textarea data-f="caption" rows="4">${esc(v.caption)}</textarea>
+          <div class="chips">${v.keywords.map(k => `<span class="chip">${esc(k)}</span>`).join("")}</div>
+          <div class="two">
+            <div><label>Hashtags</label><input data-f="hashtags" value="${esc(v.hashtags.map(h => "#" + h).join(" "))}"></div>
+            <div><label>Post time ${v.manual_time ? '<span class="pill manual">picked by hand</span>' : "(auto)"}</label>
+              <div class="bar" style="flex-wrap:nowrap"><input type="datetime-local" data-f="local_time" value="${esc(v.local_time)}">
+              ${v.manual_time ? '<button class="btn small" data-a="autotime" title="Let the planner choose">Auto</button>' : ""}</div></div>
+            <div><label>TikTok Shop product link</label><input data-f="tiktok_shop_url" value="${esc(v.tiktok_shop_url)}" placeholder="https://…"></div>
+            <div><label>Shopee affiliate link (Facebook)</label><input data-f="shopee_url" value="${esc(v.shopee_url)}" placeholder="https://…"></div>
+          </div>
+          <div style="margin-top:6px">${platformBoxes("vp-" + v.id, plats)}</div>
+          <div class="bar" style="margin-top:6px">
+            <button class="btn small" data-a="up" title="Move up">↑</button>
+            <button class="btn small" data-a="down" title="Move down">↓</button>
+            <button class="btn small" data-a="recaption">Rewrite caption</button>
+            <button class="btn small danger" data-a="remove">Remove</button>
+          </div>
+        </div>
+      </div></div>`;
+  }).join("");
+}
+
+// video card events (delegated)
+$("#videos").addEventListener("change", e => {
+  const card = e.target.closest("[data-id]"); if (!card) return;
+  const id = card.dataset.id;
+  if (e.target.dataset.f) {
+    act(() => api("/api/video", {id, [e.target.dataset.f]: e.target.value}).then(() => toast("Saved")));
+  } else if (e.target.dataset.plat) {
+    const plats = [...card.querySelectorAll("[data-plat]")].filter(x => x.checked).map(x => x.dataset.plat);
+    act(() => api("/api/video", {id, platforms: plats}));
+  } else if (e.target.classList.contains("coverfile") && e.target.files[0]) {
+    const f = e.target.files[0];
+    act(() => api(`/api/thumb-upload?id=${encodeURIComponent(id)}&name=${encodeURIComponent(f.name)}`, f, true));
+  }
+});
+$("#videos").addEventListener("click", e => {
+  const b = e.target.closest("[data-a]"); if (!b) return;
+  const card = b.closest("[data-id]"), id = card.dataset.id, a = b.dataset.a;
+  if (a === "up" || a === "down") act(() => api("/api/video/move", {id, delta: a === "up" ? -1 : 1}));
+  if (a === "remove" && confirm("Remove this video from the queue? (The file stays in the folder unless you also delete it.)")) {
+    const del = confirm("Also delete the video file and its cover from the to-post folder?");
+    act(() => api("/api/video/remove", {id, delete: del}));
+  }
+  if (a === "frame") { const at = card.querySelector(".at").value; if (at === "") return toast("Type a second first"); act(() => api("/api/video/thumb", {id, at})); }
+  if (a === "repick") act(() => api("/api/video/thumb", {id}));
+  if (a === "upcover") card.querySelector(".coverfile").click();
+  if (a === "autotime") act(() => api("/api/video", {id, local_time: ""}));
+  if (a === "recaption") act(async () => { await api("/api/video", {id, caption: ""}); await api("/api/job", {step: "captions"}); });
+});
+
+// ---------- uploads ----------
+const drop = $("#drop");
+drop.onclick = () => $("#pick").click();
+drop.onkeydown = e => { if (e.key === "Enter" || e.key === " ") $("#pick").click(); };
+$("#pick").onchange = e => upload([...e.target.files]);
+["dragenter", "dragover"].forEach(t => document.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t === "drop" || e.target === drop) drop.classList.remove("over"); }));
+document.addEventListener("drop", e => upload([...e.dataTransfer.files]));
+async function upload(files) {
+  files = files.filter(f => /\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name));
+  if (!files.length) return toast("No video files found");
+  let n = 0;
+  for (const f of files) {
+    $("#jobstate").textContent = `Uploading ${f.name} (${n + 1}/${files.length}) …`;
+    try { await api(`/api/upload?name=${encodeURIComponent(f.name)}`, f, true); n++; } catch (e) { toast(`${f.name}: ${e.message}`); }
+  }
+  $("#pick").value = ""; toast(`Added ${n} video(s)`); refresh();
+}
+
+// ---------- jobs ----------
+document.querySelectorAll("[data-job]").forEach(b => b.onclick = () =>
+  act(() => api("/api/job", {step: b.dataset.job, force: $("#force").checked})));
+
+// ---------- settings ----------
+function getPath(obj, path) { return path.split(".").reduce((o, k) => o?.[k], obj); }
+function fillSettings() {
+  const f = $("#settings"), c = S.config;
+  f.querySelectorAll("[name]").forEach(el => {
+    if (el.name === "groq_api_key") { el.value = ""; el.placeholder = c.groq_api_key_set ? `saved ${c.groq_api_key_hint} (type to replace)` : "paste your key"; return; }
+    if (el.dataset.plat) return;
+    const v = getPath(c, el.name);
+    if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? "";
+  });
+  $("#customdays").innerHTML = getPath(c, "schedule.days") === "custom"
+    ? DAYS.map((d, i) => `<label class="inline"><input type="checkbox" data-day="${i}" ${c.schedule.custom_days.includes(i) ? "checked" : ""}> ${d}</label>`).join("") : "";
+  $("#defplats").innerHTML = platformBoxes("defplat", c.platforms);
+  if (!$("#hoplats").innerHTML) $("#hoplats").innerHTML = platformBoxes("hoplat", c.platforms);
+}
+$("#settings").addEventListener("change", e => {
+  if (e.target.name === "schedule.days") { S.config.schedule.days = e.target.value; fillSettingsDays(); }
+});
+function fillSettingsDays() {
+  const c = S.config;
+  $("#customdays").innerHTML = c.schedule.days === "custom"
+    ? DAYS.map((d, i) => `<label class="inline"><input type="checkbox" data-day="${i}" ${c.schedule.custom_days.includes(i) ? "checked" : ""}> ${d}</label>`).join("") : "";
+}
+$("#settings").onsubmit = e => {
+  e.preventDefault();
+  const out = {rules: {}, schedule: {}};
+  e.target.querySelectorAll("[name]").forEach(el => {
+    if (el.dataset.plat) return;
+    let v = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
+    const [a, b] = el.name.split(".");
+    if (b) out[a][b] = v; else out[a] = v;
+  });
+  out.schedule.custom_days = [...document.querySelectorAll("[data-day]")].filter(x => x.checked).map(x => Number(x.dataset.day));
+  if (out.schedule.days === "custom" && !out.schedule.custom_days.length) return toast("Pick at least one custom day");
+  out.platforms = [...document.querySelectorAll('#defplats [data-plat]')].filter(x => x.checked).map(x => x.dataset.plat);
+  act(() => api("/api/settings", out).then(() => toast("Settings saved")));
+};
+try { $("#tzlist").innerHTML = Intl.supportedValuesOf("timeZone").map(z => `<option value="${z}">`).join(""); } catch (_) {}
+
+// ---------- style ----------
+function renderStyle() {
+  $("#stylecount").textContent = S.style.count
+    ? `${S.style.count} example caption(s) saved. New captions copy their voice.`
+    : "No examples yet. Captions use a neutral SEO style until you add some.";
+  if (document.activeElement !== $("#stylenotes")) $("#stylenotes").value = S.style.notes || "";
+}
+$("#styleadd").onclick = () => act(async () => {
+  const r = await api("/api/style", {text: $("#styletext").value}); $("#styletext").value = ""; toast(`Added ${r.added} example(s)`);
+});
+$("#stylefilebtn").onclick = () => $("#stylefile").click();
+$("#stylefile").onchange = e => act(async () => {
+  for (const f of e.target.files) { const r = await api(`/api/style-upload?name=${encodeURIComponent(f.name)}`, f, true); toast(`${f.name}: ${r.added} example(s)`); }
+  e.target.value = "";
+});
+$("#styleclear").onclick = () => confirm("Forget all saved style examples and notes?") && act(() => api("/api/style", {clear: true}));
+$("#notessave").onclick = () => act(() => api("/api/style", {notes: $("#stylenotes").value}).then(() => toast("Notes saved")));
+
+// ---------- hand-off ----------
+$("#hobtn").onclick = () => act(async () => {
+  const plats = [...document.querySelectorAll('#hoplats [data-plat]')].filter(x => x.checked).map(x => x.dataset.plat);
+  if (!plats.length) throw new Error("Pick at least one platform");
+  const r = await api("/api/handoff", {platforms: plats, force: $("#hoforce").checked});
+  $("#hoprompt").value = r.prompt; $("#hocopy").disabled = false; $("#hocal").hidden = false;
+  $("#hofiles").textContent = "Saved: " + r.files.join(" · ");
+  toast("Hand-off ready. Copy the prompt into your browser agent.");
+});
+$("#hocopy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#hoprompt").value); toast("Copied"); }
+  catch (_) { $("#hoprompt").select(); document.execCommand("copy"); toast("Copied"); }
+};
+
+refresh().catch(e => toast(e.message));
+</script>
+</body>
+</html>
