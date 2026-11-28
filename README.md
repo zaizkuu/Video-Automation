@@ -2,12 +2,13 @@
 
 A Python tool for posting short-form videos. You drop in your videos and AutoPost:
 
-1. **Writes SEO captions.** It transcribes each video's speech with Groq Whisper, then writes a title, a caption and keyword phrases. You can also have it add hashtags. If you've given it examples of your past captions, it writes in your style.
-2. **Picks a cover thumbnail.** It chooses a good frame from each video and saves it next to the video. The cover is portrait or landscape to match the video. You can pick a different frame or use your own image instead.
-3. **Plans posting times.** You choose the days (every day, weekdays, Mon/Wed/Fri, weekends or custom), a daily time window and a time zone. Times are spaced out automatically, and you can override any of them by hand.
-4. **Checks everything before you post.** It catches times in the past, two posts at the same time, posts too close together, daily caps, caption and title length limits, TikTok's 10-day scheduling limit, missing covers and bad affiliate links.
-5. **Hands off for posting.** It writes a step-by-step prompt for a browser agent, such as Claude in Chrome, that schedules each video in your own logged-in browser on TikTok, Facebook, Instagram and YouTube. It also writes a `manifest.json`, a `schedule.csv` for any scheduler tool and a `calendar.html`.
-6. **Adds affiliate links.** You can attach a TikTok Shop product link to the TikTok post and a Shopee affiliate link to the Facebook caption.
+1. **Turns landscape videos into vertical reels.** Landscape videos become 9:16 (1080×1920) automatically, so they fill the screen on Reels, Shorts and TikTok. You can pick blurred background, smart crop, crop to fill, or plain bars.
+2. **Writes SEO captions.** It transcribes each video's speech with Groq Whisper, then writes a title, a caption and keyword phrases. You can also have it add hashtags. If you've given it examples of your past captions, it writes in your style.
+3. **Picks a cover thumbnail.** It chooses a good frame from each video and saves it next to the video. The cover is portrait or landscape to match the video. You can pick a different frame or use your own image instead.
+4. **Plans posting times.** You choose the days (every day, weekdays, Mon/Wed/Fri, weekends or custom), a daily time window and a time zone. Times are spaced out automatically, and you can override any of them by hand.
+5. **Checks everything before you post.** It catches times in the past, two posts at the same time, posts too close together, daily caps, caption and title length limits, TikTok's 10-day scheduling limit, missing covers and bad affiliate links.
+6. **Hands off for posting.** It writes a step-by-step prompt for a browser agent, such as Claude in Chrome, that schedules each video in your own logged-in browser on TikTok, Facebook, Instagram and YouTube. It also writes a `manifest.json`, a `schedule.csv` for any scheduler tool and a `calendar.html`.
+7. **Adds affiliate links.** You can attach a TikTok Shop product link to the TikTok post and a Shopee affiliate link to the Facebook caption.
 
 You can use all of this from a **drag-and-drop web app** that runs only on your own computer, or from the **command line**.
 
@@ -37,7 +38,7 @@ autopost ui
 
 The app opens at `http://127.0.0.1:8765`. It has four tabs:
 
-- **Queue:** drop videos, press **Run everything**, then edit captions, times, covers, affiliate links and platforms for each video.
+- **Queue:** drop videos, press **Run everything**, preview or change the vertical version of each landscape video, then edit captions, times, covers, affiliate links and platforms for each video.
 - **Schedule & rules:** set days, time window, posts per day, time zone, keyword count, hashtags, language and default platforms.
 - **Caption style:** paste your past captions or upload TXT, DOCX or PDF files.
 - **Hand off:** create the posting prompt, copy it into your browser agent, and open the calendar.
@@ -47,10 +48,13 @@ The app opens at `http://127.0.0.1:8765`. It has four tabs:
 ```bash
 autopost add ~/Desktop/new-videos/            # copies them into the to-post folder
 autopost style add old_captions.docx          # optional: learn your voice
-autopost run                                  # captions + covers + schedule + check
+autopost run                                  # reels + captions + covers + schedule + check
 autopost list
 autopost set-time v003 "2026-12-05 19:30"     # pick a time by hand ('auto' to undo)
 autopost move v004 up                         # change the order, then `autopost schedule`
+autopost reel --preview --mode smart          # one still per landscape video, to compare styles
+autopost reel v002 --mode crop --position left  # redo one video's vertical version
+autopost reel v002 --undo                     # back to the original landscape video
 autopost thumbs v002 --at 4.5                 # cover = frame at 4.5 s (or --image cover.png)
 autopost affiliate v001 --tiktok-shop https://... --shopee https://...
 autopost schedule --days mwf --window 10:00-20:00 --per-day 6 --tz Asia/Manila
@@ -59,6 +63,19 @@ autopost handoff --platforms tiktok,facebook --print
 ```
 
 Run `autopost <command> -h` for all options and `autopost config show` to see every setting.
+
+## Landscape to vertical reels
+
+When you press **Run everything** (or run `autopost reel`), every landscape video gets a vertical copy named `<name>.reel.mp4`, and that copy is the one that gets posted. The original stays in the folder, so **Use original** (or `autopost reel <id> --undo`) switches back. Portrait videos are left alone. Square videos are only converted if you turn on `reels.include_square`.
+
+| Style | What it looks like | Best for |
+|---|---|---|
+| `blur` (default) | The whole video in the middle, with a blurred, darker copy filling the top and bottom. `zoom` (1 to 2) makes the middle bigger by trimming its sides. | Anything. Nothing gets cut off. |
+| `smart` | Fills the screen by cropping the sides. It looks for where the movement and detail are and keeps that part. | One person or subject who isn't in the centre |
+| `crop` | Fills the screen, keeping the `left`, `center` or `right` part (or any position from 0 to 1) | Subject is always in the same place |
+| `fit` | The whole video with plain bars (`bar_color`) | Slides, screen recordings |
+
+Smart crop picks one crop position for the whole clip. It doesn't follow a subject that moves across the frame. The video is re-encoded as H.264/AAC MP4. Use `reels.crf` (lower is better quality) and `reels.preset` (faster or smaller) to trade quality against speed. To turn off automatic converting, run `autopost config set reels.auto false`. To make your choices the default, run `autopost reel --mode smart --save`.
 
 ## Scheduling rules
 

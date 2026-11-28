@@ -60,6 +60,9 @@ def check(project, platforms: list[str], schedule: dict, now: datetime | None = 
             add("error", v, "No caption yet (run captions)")
         elif v.caption_source == "offline":
             add("warning", v, "Caption is an offline placeholder; add a Groq key for real SEO captions")
+        if v.orientation == "landscape":
+            add("warning", v, "Landscape video: it will show small with bars as a Reel/Short/TikTok "
+                              "(make it vertical with `autopost reel`)")
         if not v.thumbnail or not project.file_path(v.thumbnail).exists():
             add("warning", v, "No cover thumbnail")
         if not v.scheduled_at:

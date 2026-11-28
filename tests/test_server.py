@@ -96,3 +96,19 @@ def test_settings_validation(app):
     st = call(base, "/api/state")[1]
     assert st["config"]["groq_api_key"] == "" and st["config"]["groq_api_key_set"]
     assert st["config"]["rules"]["keywords"] == 7
+
+
+def test_reel_job_preview_and_undo(app, clips):
+    base, a = app
+    a.cfg.update({"reels": {"size": "360x640", "preset": "ultrafast"}})
+    call(base, "/api/upload?name=wide.mp4", raw=clips[1].read_bytes())
+    status, r = call(base, "/api/video/reel-preview", {"id": "v001", "mode": "crop", "position": "left"})
+    assert status == 200 and r["url"].endswith(".reel-preview.jpg")
+    assert call(base, "/api/job", {"step": "reel", "id": "v001", "mode": "fit"})[0] == 200
+    v = wait_job(base)["videos"][0]
+    assert v["original_file"] == "wide.mp4" and v["reel_mode"] == "fit" and v["orientation"] == "portrait"
+    assert v["thumb_url"]
+    assert call(base, "/api/video/unreel", {"id": "v001"})[0] == 200
+    v = call(base, "/api/state")[1]["videos"][0]
+    assert v["file"] == "wide.mp4" and v["original_file"] == ""
+    assert call(base, "/api/settings", {"reels": {"mode": "spin"}})[0] == 400

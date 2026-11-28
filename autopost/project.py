@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
 import shutil
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
@@ -21,6 +23,9 @@ class Video:
     width: int = 0
     height: int = 0
     orientation: str = ""           # portrait | landscape | square
+    original_file: str = ""         # set when `file` is a vertical copy made from this one
+    reel_mode: str = ""             # blur | crop | smart | fit (how the vertical copy was made)
+    reel_position: float = 0.5      # crop position used, 0 = left, 1 = right
     transcript: str = ""
     title: str = ""
     caption: str = ""
@@ -74,7 +79,7 @@ class Project:
 
     def save(self) -> None:
         data = {"videos": [asdict(v) for v in self.videos], "history": self.history[-50:]}
-        tmp = self.path.with_suffix(".tmp")
+        tmp = self.path.with_name(f".queue.{os.getpid()}.{threading.get_ident()}.tmp")
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.path)
 
@@ -121,7 +126,7 @@ class Project:
 
     def scan(self) -> list[Video]:
         """Register videos that were dropped into the folder by hand."""
-        known = {v.file for v in self.videos}
+        known = {v.file for v in self.videos} | {v.original_file for v in self.videos if v.original_file}
         added = []
         for path in sorted(self.folder.iterdir()):
             if path.suffix.lower() in VIDEO_EXTS and path.name not in known:
@@ -147,7 +152,7 @@ class Project:
         v = self.get(ref)
         self.videos.remove(v)
         if delete_files:
-            for name in (v.file, v.thumbnail):
+            for name in (v.file, v.thumbnail, v.original_file):
                 if name and (self.folder / name).exists():
                     (self.folder / name).unlink()
         return v

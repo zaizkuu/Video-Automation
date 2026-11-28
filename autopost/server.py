@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import checker, pipeline, scheduler
+from . import checker, pipeline, reels, scheduler
 from .config import PLATFORMS, Config
 from .project import VIDEO_EXTS, Project, safe_name
 from .style import StyleStore
@@ -40,7 +40,8 @@ class App:
 
     # --- helpers -------------------------------------------------------
     def project(self) -> Project:
-        return pipeline.open_project(self.cfg)
+        # never pick up files from the folder while a step is writing to it
+        return pipeline.open_project(self.cfg, scan=not self.job["running"])
 
     def tz(self):
         return pipeline.schedule_settings(self.cfg).tz
@@ -79,16 +80,24 @@ class App:
         }
 
     # --- background steps ---------------------------------------------
-    def start_job(self, step: str, force: bool = False) -> None:
+    def start_job(self, step: str, force: bool = False, opts: dict | None = None) -> None:
+        opts = opts or {}
         with self.lock:
             self.ensure_idle()
             self.job = {"running": True, "step": step, "log": [], "error": ""}
 
         def work():
             try:
-                project = self.project()
+                project = pipeline.open_project(self.cfg)
                 if step == "run":
                     issues = pipeline.run_all(project, self.cfg, self.log)
+                elif step in ("reels", "reel"):
+                    only = [project.get(opts["id"])] if step == "reel" else None
+                    overrides = {k: opts[k] for k in ("mode", "position", "zoom") if opts.get(k) not in (None, "")}
+                    pipeline.run_reels(project, self.cfg, self.log, force=force or step == "reel", only=only,
+                                       **overrides)
+                    pipeline.run_thumbnails(project, self.log)  # new covers for the new shape
+                    issues = None
                 elif step == "captions":
                     pipeline.run_captions(project, self.cfg, self.log, force=force)
                     issues = None
@@ -150,7 +159,7 @@ class App:
             key = str(body.pop("groq_api_key", "") or "").strip()
             for k in ("groq_api_key_set", "groq_api_key_hint"):
                 body.pop(k, None)
-            allowed = {"rules", "schedule", "platforms", "queue_dir", "caption_model", "transcribe_model"}
+            allowed = {"rules", "schedule", "reels", "platforms", "queue_dir", "caption_model", "transcribe_model"}
             changes = {k: v for k, v in body.items() if k in allowed}
             if key:
                 changes["groq_api_key"] = key
@@ -162,6 +171,10 @@ class App:
                 s = pipeline.schedule_settings(self.cfg)
                 s.weekdays, s.tz  # noqa: B018 - validate
                 scheduler.parse_hhmm(s.window_start), scheduler.parse_hhmm(s.window_end)
+                r = self.cfg.reels
+                if r.get("mode") not in reels.MODES:
+                    raise ValueError(f"Unknown reel mode {r.get('mode')}")
+                reels.parse_size(r.get("size", "1080x1920")), reels.parse_position(r.get("position"))
             except (ValueError, TypeError) as exc:
                 self.cfg.data = old
                 raise ApiError(400, str(exc)) from exc
@@ -318,7 +331,7 @@ class Handler(BaseHTTPRequestHandler):
 
         body = self._body()
         if path == "/api/job":
-            app.start_job(body.get("step", "run"), force=bool(body.get("force")))
+            app.start_job(body.get("step", "run"), force=bool(body.get("force")), opts=body)
         elif path == "/api/video":
             app.update_video(body)
         elif path == "/api/video/move":
@@ -333,6 +346,26 @@ class Handler(BaseHTTPRequestHandler):
                 project = app.project()
                 project.remove(body["id"], delete_files=bool(body.get("delete")))
                 project.save()
+        elif path == "/api/video/unreel":
+            with app.lock:
+                app.ensure_idle()
+                project = app.project()
+                v = project.get(body["id"])
+                pipeline.undo_reel(project, v)
+                pipeline.set_thumbnail(project, v)
+                project.save()
+        elif path == "/api/video/reel-preview":
+            with app.lock:
+                app.ensure_idle()
+                project = app.project()
+                v = project.get(body["id"])
+                src = project.file_path(v.original_file or v.file)
+                out = project.folder / f"{src.stem}.reel-preview.jpg"
+                r = app.cfg.reels
+                pick = lambda k: body.get(k) if body.get(k) not in (None, "") else r.get(k)  # noqa: E731
+                reels.preview_frame(src, out, mode=pick("mode"), position=pick("position"),
+                                    zoom=float(pick("zoom")), size=r.get("size", "1080x1920"))
+            return self._json({"ok": True, "url": f"/media/{quote(out.name)}"})
         elif path == "/api/video/thumb":
             with app.lock:
                 app.ensure_idle()

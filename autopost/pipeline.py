@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import captions, checker, handoff, media, scheduler
+from . import captions, checker, handoff, media, reels, scheduler
 from .config import Config
 from .groq_client import GroqClient, GroqError
 from .project import Project, Video
@@ -19,11 +19,80 @@ def _print(msg: str) -> None:
     print(msg, flush=True)
 
 
-def open_project(cfg: Config) -> Project:
+def open_project(cfg: Config, scan: bool = True) -> Project:
     project = Project(cfg.queue_dir)
-    if project.scan():
+    if scan and project.scan():
         project.save()
     return project
+
+
+def _drop_old_cover(project: Project, v: Video) -> None:
+    """After the video changes shape, an auto-picked cover no longer fits; a custom one is kept."""
+    if v.thumbnail and v.thumbnail_source != "custom":
+        project.file_path(v.thumbnail).unlink(missing_ok=True)
+        v.thumbnail, v.thumbnail_source = "", ""
+
+
+def _refresh_media(project: Project, v: Video) -> None:
+    try:
+        info = media.probe(project.file_path(v.file))
+        v.duration, v.width, v.height, v.orientation = info.duration, info.width, info.height, info.orientation
+    except media.MediaError:
+        pass
+
+
+def make_reel(project: Project, cfg: Config, v: Video, mode: str | None = None, position=None,
+              zoom: float | None = None, log: Log = _print) -> None:
+    """Create (or re-create) the vertical copy of one video."""
+    opts = cfg.reels
+    mode = mode or opts.get("mode", "blur")
+    position = opts.get("position", "center") if position in (None, "") else position
+    zoom = float(opts.get("zoom", 1.0) if zoom in (None, "") else zoom)
+    source_name = v.original_file or v.file
+    source = project.file_path(source_name)
+    if not source.exists():
+        raise media.MediaError(f"Original video is missing: {source_name}")
+    log(f"[{v.id}] making a vertical {mode} version of {source_name} …")
+    out, pos = reels.convert(source, reels.reel_path(source), mode=mode, position=position, zoom=zoom,
+                             size=opts.get("size", "1080x1920"), crf=opts.get("crf", 20),
+                             preset=opts.get("preset", "fast"), bar_color=opts.get("bar_color", "black"))
+    v.original_file, v.file = source_name, out.name
+    v.reel_mode, v.reel_position = mode, pos
+    _drop_old_cover(project, v)
+    _refresh_media(project, v)
+    log(f"[{v.id}] reel ready: {out.name} ({reels.describe(mode, pos)})")
+
+
+def undo_reel(project: Project, v: Video, delete: bool = True) -> None:
+    if not v.original_file:
+        return
+    reel_file = v.file
+    v.file, v.original_file, v.reel_mode, v.reel_position = v.original_file, "", "", 0.5
+    if delete:
+        project.file_path(reel_file).unlink(missing_ok=True)
+    _drop_old_cover(project, v)
+    _refresh_media(project, v)
+
+
+def run_reels(project: Project, cfg: Config, log: Log = _print, force: bool = False,
+              only: list[Video] | None = None, **overrides) -> int:
+    """Convert every landscape video (and square ones if enabled) that is not vertical yet."""
+    include_square = bool(cfg.reels.get("include_square"))
+    done = 0
+    for v in only or project.videos:
+        if only is None:  # named videos are always (re)made; otherwise only what still needs it
+            already = bool(v.original_file)
+            if (already and not force) or (not already and not reels.needs_reel(v.orientation, include_square)):
+                continue
+        try:
+            make_reel(project, cfg, v, log=log, **overrides)
+        except (media.MediaError, ValueError) as exc:
+            log(f"[{v.id}] could not make a reel: {exc}")
+            continue
+        project.save()
+        done += 1
+    log(f"Made {done} vertical reel(s)." if done else "No landscape videos to convert.")
+    return done
 
 
 def run_captions(project: Project, cfg: Config, log: Log = _print, force: bool = False,
@@ -41,15 +110,16 @@ def run_captions(project: Project, cfg: Config, log: Log = _print, force: bool =
         if v.caption and not force:
             continue
         path = project.file_path(v.file)
+        name = v.original_file or v.file  # the user's own file name is the better hint
         try:
             if client and (force or not v.transcript):
                 log(f"[{v.id}] listening to {v.file} …")
                 v.transcript = captions.transcribe_video(client, path, cfg.data["transcribe_model"], lang)
             if client:
                 log(f"[{v.id}] writing caption …")
-                result = captions.write_caption(client, cfg.data["caption_model"], v.transcript, v.file, rules, style)
+                result = captions.write_caption(client, cfg.data["caption_model"], v.transcript, name, rules, style)
             else:
-                result = captions.offline_caption(v.file, v.transcript, rules)
+                result = captions.offline_caption(name, v.transcript, rules)
         except (GroqError, media.MediaError) as exc:
             log(f"[{v.id}] caption failed: {exc}")
             continue
@@ -120,6 +190,8 @@ def run_check(project: Project, cfg: Config, log: Log = _print) -> list[checker.
 
 
 def run_all(project: Project, cfg: Config, log: Log = _print) -> list[checker.Issue]:
+    if cfg.reels.get("auto", True):
+        run_reels(project, cfg, log)
     run_captions(project, cfg, log)
     run_thumbnails(project, log)
     run_schedule(project, cfg, log)

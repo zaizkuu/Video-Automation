@@ -8,7 +8,7 @@ import sys
 import textwrap
 from pathlib import Path
 
-from . import __version__, pipeline, scheduler
+from . import __version__, pipeline, reels, scheduler
 from .config import PLATFORMS, Config
 from .project import VIDEO_EXTS
 from .style import StyleStore
@@ -106,6 +106,34 @@ def cmd_thumbs(args, cfg: Config) -> int:
         print(f"{v.id}: cover saved as {v.thumbnail}")
     else:
         pipeline.run_thumbnails(project, force=args.force)
+    return 0
+
+
+def cmd_reel(args, cfg: Config) -> int:
+    project = pipeline.open_project(cfg)
+    only = [project.get(r) for r in args.videos] if args.videos else None
+    if args.undo:
+        for v in only or [v for v in project.videos if v.original_file]:
+            pipeline.undo_reel(project, v)
+            print(f"{v.id}: back to the original {v.file}")
+        project.save()
+        return 0
+    overrides = {k: v for k, v in {"mode": args.mode, "position": args.position, "zoom": args.zoom}.items()
+                 if v is not None}
+    if args.preview:
+        for v in only or [v for v in project.videos if reels.needs_reel(v.orientation, True) or v.original_file]:
+            src = project.file_path(v.original_file or v.file)
+            out = project.folder / f"{src.stem}.reel-preview.jpg"
+            reels.preview_frame(src, out, mode=overrides.get("mode", cfg.reels["mode"]),
+                                position=overrides.get("position", cfg.reels["position"]),
+                                zoom=overrides.get("zoom", cfg.reels["zoom"]), size=cfg.reels["size"])
+            print(f"{v.id}: preview saved to {out}")
+        return 0
+    if args.save:
+        cfg.update({"reels": overrides})
+        cfg.save()
+    pipeline.run_reels(project, cfg, force=args.force or bool(only) or bool(overrides), only=only, **overrides)
+    project.save()
     return 0
 
 
@@ -265,6 +293,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_list)
 
+    p = sub.add_parser("reel", help="turn landscape videos into vertical 9:16 reels")
+    p.add_argument("videos", nargs="*", help="only these (default: every landscape video not converted yet)")
+    p.add_argument("--mode", choices=reels.MODES,
+                   help="blur = blurred background, crop = fill by cutting the sides, "
+                        "smart = crop that follows the action, fit = plain bars")
+    p.add_argument("--position", help="which part to keep: left, center, right or 0..1")
+    p.add_argument("--zoom", type=float, help="blur mode: zoom the middle video in, e.g. 1.3")
+    p.add_argument("--preview", action="store_true", help="save one still per video instead of converting")
+    p.add_argument("--undo", action="store_true", help="go back to the original landscape video")
+    p.add_argument("--force", action="store_true", help="redo videos that were already converted")
+    p.add_argument("--save", action="store_true", help="make these options the default")
+    p.set_defaults(func=cmd_reel)
+
     p = sub.add_parser("captions", help="transcribe videos and write SEO captions")
     p.add_argument("videos", nargs="*", help="only these (ids, numbers or file names); rewrites them")
     p.add_argument("--force", action="store_true", help="rewrite existing captions")
@@ -331,7 +372,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("check", help="find problems before handing off")
     p.set_defaults(func=cmd_check)
 
-    p = sub.add_parser("run", help="run everything: captions, covers, schedule, check")
+    p = sub.add_parser("run", help="run everything: reels, captions, covers, schedule, check")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("handoff", help="write the posting plan + prompt for your browser agent")

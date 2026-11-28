@@ -36,6 +36,17 @@ DEFAULTS: dict[str, Any] = {
         "max_caption_chars": 600,
         "affiliate_label": "Shop here (affiliate link)",
     },
+    "reels": {
+        "auto": True,            # turn landscape videos into vertical 9:16 reels during 'run'
+        "mode": "blur",          # blur | crop | smart | fit
+        "position": "center",    # crop/blur position: left | center | right | 0..1
+        "zoom": 1.0,             # blur mode: >1 zooms the middle video in (trims its sides)
+        "size": "1080x1920",
+        "include_square": False,  # also convert square videos
+        "crf": 20,               # quality: lower = better and bigger (18-28)
+        "preset": "fast",        # x264 speed: ultrafast ... slow
+        "bar_color": "black",    # fit mode
+    },
     "schedule": {
         "days": "everyday",      # everyday | weekdays | mwf | weekends | custom
         "custom_days": [],       # 0=Mon ... 6=Sun, used when days == custom
@@ -82,6 +93,10 @@ class Config:
     @property
     def rules(self) -> dict:
         return self.data["rules"]
+
+    @property
+    def reels(self) -> dict:
+        return self.data["reels"]
 
     @property
     def schedule(self) -> dict:

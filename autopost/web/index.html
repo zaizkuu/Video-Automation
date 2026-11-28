@@ -50,7 +50,10 @@ label.inline input { width: auto; }
 .vhead .file { font-weight: 600; overflow-wrap: anywhere; }
 .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .pill.ready { color: var(--ok); border-color: var(--ok); } .pill.handed_off { color: var(--accent); border-color: var(--accent); }
-.pill.manual { color: var(--warn); border-color: var(--warn); }
+.pill.manual, .pill.landscape { color: var(--warn); border-color: var(--warn); }
+.reelbox { margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; }
+.reelbox select, .reelbox input { width: auto; }
+.reelbox .preview { margin-top: 8px; max-height: 260px; border-radius: 6px; display: block; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .chip { font-size: 11px; background: var(--soft); border-radius: 6px; padding: 1px 6px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
@@ -89,6 +92,7 @@ label.inline input { width: auto; }
       <div class="bar">
         <button class="btn primary" data-job="run">Run everything</button>
         <button class="btn" data-job="captions">Write captions</button>
+        <button class="btn" data-job="reels">Make vertical</button>
         <button class="btn" data-job="thumbs">Pick covers</button>
         <button class="btn" data-job="schedule">Plan times</button>
         <button class="btn" data-job="check">Check</button>
@@ -127,6 +131,26 @@ label.inline input { width: auto; }
           <div><label>Time zone (blank = this computer)</label><input name="schedule.timezone" list="tzlist" placeholder="e.g. Asia/Manila"><datalist id="tzlist"></datalist></div>
         </div>
         <p class="small muted">Fewer videos than the threshold all post on one day. More switch to auto-space across your days. Hand-picked times stay put and are limited to 20 a day.</p>
+      </div>
+      <div class="panel">
+        <h2>Landscape → vertical reels</h2>
+        <label class="inline"><input type="checkbox" name="reels.auto"> Turn landscape videos into 9:16 reels automatically when I press Run everything</label>
+        <div class="grid">
+          <div><label>Style</label>
+            <select name="reels.mode">
+              <option value="blur">Blurred background (keeps the whole video)</option>
+              <option value="smart">Smart crop (follows the action)</option>
+              <option value="crop">Crop to fill</option>
+              <option value="fit">Plain bars</option>
+            </select></div>
+          <div><label>Part to keep (crop)</label>
+            <select name="reels.position"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></div>
+          <div><label>Zoom middle video (blur style, 1–2)</label><input type="number" min="1" max="2" step="0.05" name="reels.zoom"></div>
+          <div><label>Output size</label>
+            <select name="reels.size"><option value="1080x1920">1080 × 1920 (Full HD)</option><option value="720x1280">720 × 1280 (smaller, faster)</option></select></div>
+        </div>
+        <label class="inline"><input type="checkbox" name="reels.include_square"> Also convert square videos</label>
+        <p class="small muted">The original stays in the to-post folder, so you can switch back at any time.</p>
       </div>
       <div class="panel">
         <h2>Caption rules</h2>
@@ -198,6 +222,7 @@ const TOKEN = "__TOKEN__";
 const NAMES = {tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram", youtube: "YouTube"};
 const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 let S = null, pollTimer = null;
+const previews = {}, reelChoice = {};  // per-video preview image and unsaved reel options
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -245,11 +270,38 @@ function platformBoxes(name, selected) {
   return S.platforms_all.map(p => `<label class="inline"><input type="checkbox" data-plat="${p}" name="${name}" ${selected.includes(p) ? "checked" : ""}> ${NAMES[p]}</label>`).join("");
 }
 
+function seenKey(id) { const v = S.videos.find(x => x.id === id); return v ? v.file + "|" + v.reel_mode : ""; }
+
+function reelBox(v) {
+  if (!v.original_file && v.orientation !== "landscape" && v.orientation !== "square") return "";
+  const r = S.config.reels, c = reelChoice[v.id] || {}, mode = c.mode || v.reel_mode || r.mode;
+  const opt = (vals, cur) => vals.map(([val, txt]) => `<option value="${val}" ${val === cur ? "selected" : ""}>${txt}</option>`).join("");
+  const pos = c.position ? c.position : v.original_file ? (v.reel_position < 0.34 ? "left" : v.reel_position > 0.66 ? "right" : "center") : r.position;
+  return `<div class="reelbox small">
+    <b>${v.original_file ? "Vertical version" : "Make this a vertical reel"}</b>
+    <div class="bar" style="margin-top:6px">
+      <select class="r-mode">${opt([["blur","Blurred background"],["smart","Smart crop"],["crop","Crop to fill"],["fit","Plain bars"]], mode)}</select>
+      <select class="r-pos" title="Part to keep">${opt([["left","Left"],["center","Center"],["right","Right"]], pos)}</select>
+      <input class="r-zoom" type="number" min="1" max="2" step="0.05" value="${esc(c.zoom || r.zoom)}" title="Zoom (blur style)" style="width:70px">
+      <button class="btn small" data-a="rpreview">Preview</button>
+      <button class="btn small primary" data-a="rmake">${v.original_file ? "Redo" : "Make vertical"}</button>
+      ${v.original_file ? '<button class="btn small" data-a="runreel">Use original</button>' : ""}
+    </div>
+    <img class="preview" hidden alt="Preview of the vertical version">
+  </div>`;
+}
+
 function renderVideos() {
   const box = $("#videos");
   if (box.contains(document.activeElement) && document.activeElement.matches('textarea, input:not([type]), input[type="number"]')) return; // don't clobber typing
   if (!S.videos.length) { box.innerHTML = `<div class="panel empty muted">No videos yet. Drop some above.</div>`; return; }
   const defaults = S.config.platforms;
+  for (const v of S.videos) {  // once a video is (re)converted, show what was actually made
+    const key = v.file + "|" + v.reel_mode;
+    if (reelChoice[v.id] && reelChoice[v.id].seen !== key) delete reelChoice[v.id];
+    if (previews[v.id] && previews[v.id].seen !== key) delete previews[v.id];
+  }
+
   box.innerHTML = S.videos.map(v => {
     const plats = v.platforms.length ? v.platforms : defaults;
     const thumb = v.thumb_url ? `<img src="${esc(v.thumb_url)}?t=${Date.now()}" alt="cover">` : "no cover";
@@ -268,9 +320,10 @@ function renderVideos() {
         <div>
           <div class="vhead">
             <span class="muted">#${v.index}</span><span class="file">${esc(v.file)}</span>
-            <span class="pill">${esc(v.orientation || "?")} · ${Math.round(v.duration)}s</span>
+            <span class="pill ${v.orientation === "landscape" ? "landscape" : ""}">${esc(v.orientation || "?")} · ${Math.round(v.duration)}s</span>
             <span class="pill ${esc(v.status)}">${esc(v.status.replace("_", " "))}</span>
             ${v.caption_source ? `<span class="pill">caption: ${esc(v.caption_source)}</span>` : ""}
+            ${v.original_file ? `<span class="pill ready">vertical: ${esc(v.reel_mode)}</span>` : ""}
           </div>
           <label>Title (YouTube)</label><input data-f="title" value="${esc(v.title)}" maxlength="100">
           <label>Caption</label><textarea data-f="caption" rows="4">${esc(v.caption)}</textarea>
@@ -283,6 +336,7 @@ function renderVideos() {
             <div><label>TikTok Shop product link</label><input data-f="tiktok_shop_url" value="${esc(v.tiktok_shop_url)}" placeholder="https://…"></div>
             <div><label>Shopee affiliate link (Facebook)</label><input data-f="shopee_url" value="${esc(v.shopee_url)}" placeholder="https://…"></div>
           </div>
+          ${reelBox(v)}
           <div style="margin-top:6px">${platformBoxes("vp-" + v.id, plats)}</div>
           <div class="bar" style="margin-top:6px">
             <button class="btn small" data-a="up" title="Move up">↑</button>
@@ -293,13 +347,20 @@ function renderVideos() {
         </div>
       </div></div>`;
   }).join("");
+  for (const [id, {src}] of Object.entries(previews)) {
+    const img = box.querySelector(`[data-id="${CSS.escape(id)}"] .preview`);
+    if (img) { img.src = src; img.hidden = false; }
+  }
 }
 
 // video card events (delegated)
 $("#videos").addEventListener("change", e => {
   const card = e.target.closest("[data-id]"); if (!card) return;
   const id = card.dataset.id;
-  if (e.target.dataset.f) {
+  if (e.target.matches(".r-mode, .r-pos, .r-zoom")) {
+    reelChoice[id] = {mode: card.querySelector(".r-mode").value, position: card.querySelector(".r-pos").value,
+                      zoom: card.querySelector(".r-zoom").value, seen: seenKey(id)};
+  } else if (e.target.dataset.f) {
     act(() => api("/api/video", {id, [e.target.dataset.f]: e.target.value}).then(() => toast("Saved")));
   } else if (e.target.dataset.plat) {
     const plats = [...card.querySelectorAll("[data-plat]")].filter(x => x.checked).map(x => x.dataset.plat);
@@ -321,6 +382,18 @@ $("#videos").addEventListener("click", e => {
   if (a === "repick") act(() => api("/api/video/thumb", {id}));
   if (a === "upcover") card.querySelector(".coverfile").click();
   if (a === "autotime") act(() => api("/api/video", {id, local_time: ""}));
+  const reelOpts = () => ({id, mode: card.querySelector(".r-mode").value, position: card.querySelector(".r-pos").value,
+                          zoom: card.querySelector(".r-zoom").value});
+  if (a === "rpreview") act(async () => {
+    b.disabled = true; b.textContent = "Rendering …";
+    try { const r = await api("/api/video/reel-preview", reelOpts()); const img = card.querySelector(".preview");
+          img.src = r.url + "?t=" + Date.now(); img.hidden = false; previews[id] = {src: img.src, seen: seenKey(id)}; }
+    finally { b.disabled = false; b.textContent = "Preview"; }
+  });
+  if (a === "rmake" || a === "runreel") delete previews[id];
+  if (a === "runreel") delete reelChoice[id];
+  if (a === "rmake") act(() => api("/api/job", {step: "reel", ...reelOpts()}).then(() => toast("Converting … this can take a minute")));
+  if (a === "runreel") act(() => api("/api/video/unreel", {id}));
   if (a === "recaption") act(async () => { await api("/api/video", {id, caption: ""}); await api("/api/job", {step: "captions"}); });
 });
 
